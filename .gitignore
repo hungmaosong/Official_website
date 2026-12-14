@@ -1,4 +1,5 @@
 .env
+neon帳密/
 *.db
 *.sqlite
 *.sqlite3
