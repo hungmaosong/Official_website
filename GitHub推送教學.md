@@ -8,11 +8,7 @@
 
 在按下提交之前，請先確認左側 **Changes（變更清單）** 內**絕對沒有**以下機密檔案：
 - `neon帳密/` 資料夾（已加入 `.gitignore` 排除，正常情況不會出現）
-- `.env`（已加入 `.gitignore` 排除）
-- `*.db` 資料庫檔（例如 `backend/kcg_database.db`）
-
-> 💡 **如果你在 Changes 清單中看到 `.env` 或 `backend/kcg_database.db`**：
-> 因為它們以前曾經被追蹤過，請先**取消勾選**它們，或在該檔案上按右鍵選擇 **Discard changes...**，再照下面步驟處理。
+- 若看到 `.env` 與 `backend/kcg_database.db` 顯示為**紅色刪除狀態（Deleted）**：這是正常的！代表要把這兩個舊的無用檔案一併從 GitHub 遠端移除。
 
 ---
 
@@ -48,10 +44,7 @@
    git status
    ```
    - 確認清單中**沒有** `neon帳密/`。
-   - **（僅第一次建議執行）** 若你想順便讓 GitHub 停止追蹤以前殘留的 `.env` 與 `backend/kcg_database.db`（不會刪除你電腦裡的本機檔案），可先執行一次：
-     ```powershell
-     git rm --cached .env backend/kcg_database.db
-     ```
+   - 若看到 `deleted: .env` 與 `deleted: backend/kcg_database.db` 屬於正常，push 後會一併從 GitHub 移除這兩個無用舊檔。
 
 3. **加入要上傳的檔案並建立 Commit**
    ```powershell
