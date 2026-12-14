@@ -30,6 +30,7 @@
 
         body {
             background-color: #020617;
+            padding-top: 0;
         }
 
         .admin-sidebar {
@@ -51,7 +52,6 @@
             box-shadow: 0 4px 15px rgba(0, 0, 0, 0.5);
             transition: transform 0.3s;
             height: 100%;
-            /* 確保所有卡片高度一致 */
         }
 
         .stat-card:hover {
@@ -63,7 +63,6 @@
         .stat-value {
             font-family: var(--font-title);
             font-size: 2.2rem;
-            /* 稍微縮小字體以適應 5 欄排版 */
             color: var(--accent);
             font-weight: 700;
         }
@@ -105,7 +104,6 @@
             background-color: #fff;
         }
 
-        /* 自訂 5 欄位網格系統 */
         .col-5-card {
             width: 20%;
             padding: 0 10px;
@@ -135,11 +133,14 @@
 </head>
 
 <body>
+    <script src="../js/config.js"></script>
     <script>
-        const currentAdmin = localStorage.getItem('username');
-        if (currentAdmin !== 'admin') {
-            alert("🚨 嚴重警告：偵測到未經授權的存取嘗試！\n非最高管理員 (ADMIN) 禁止進入後台！\n\n系統將強制驅離...");
-            window.location.href = '../index.html';
+        const hasAdminAuth =
+            Boolean(localStorage.getItem('authToken')) &&
+            localStorage.getItem('userRole') === 'admin';
+        if (!hasAdminAuth) {
+            alert("🚨 存取受限：請先使用管理員帳號登入後再進入後台！");
+            window.location.replace('login.html');
         }
     </script>
 
@@ -244,9 +245,9 @@
                                     <thead>
                                         <tr style="color: #cbd5e1;">
                                             <th>訂單編號</th>
-                                            <th>收件人</th>
+                                            <th>收件人與門市</th>
                                             <th>購買項目</th>
-                                            <th>總金額</th>
+                                            <th>總金額 / 付款</th>
                                             <th>狀態</th>
                                             <th>下單時間</th>
                                         </tr>
@@ -258,6 +259,27 @@
                     </div>
 
                     <div class="tab-pane fade" id="v-pills-inventory" role="tabpanel">
+                        <div class="tech-card p-4 mb-4" style="border-color: rgba(6, 182, 212, 0.3);">
+                            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                                <h6 class="mb-0" style="color: var(--accent);">☁️ 0 成本圖床設定 (Cloudinary Unsigned Upload)</h6>
+                                <span id="cloudinary-status-badge" class="badge bg-secondary">尚未設定（目前使用 WebP 本地壓縮）</span>
+                            </div>
+                            <p class="mb-2" style="color: #94a3b8; font-size: 0.85rem;">
+                                建議到免費的 Cloudinary 建立 Unsigned Upload Preset，上傳時會自動壓縮為 WebP 並存為圖床網址，避免佔用 Neon 免費資料庫 0.5GB 空間。
+                            </p>
+                            <div class="row g-2 align-items-center">
+                                <div class="col-md-4">
+                                    <input type="text" id="cloudinary-cloud-name" class="form-control form-control-sm" placeholder="Cloud Name">
+                                </div>
+                                <div class="col-md-4">
+                                    <input type="text" id="cloudinary-preset" class="form-control form-control-sm" placeholder="Unsigned Upload Preset">
+                                </div>
+                                <div class="col-md-4">
+                                    <button type="button" class="btn btn-outline-info btn-sm" id="save-cloudinary-btn">💾 儲存圖床設定</button>
+                                </div>
+                            </div>
+                        </div>
+
                         <div class="tech-card p-4">
                             <div class="d-flex justify-content-between align-items-center mb-4">
                                 <h4 class="mb-0" style="color: #fff; font-family: var(--font-title);">商品與庫存管理 <span
@@ -318,14 +340,19 @@
                             <div class="col-md-6 mb-3 input-group-tech"><label>庫存數量 (Stock)</label><input type="number"
                                     class="form-control" id="prod-stock" required min="0"></div>
                         </div>
+                        <div class="mb-3 input-group-tech">
+                            <label>商品描述 / 卡況版本說明 (Description)</label>
+                            <textarea class="form-control" id="prod-description" rows="2" placeholder="例如：卡況 NM、日版正版未拆、頻道開箱同款等"></textarea>
+                        </div>
                         <hr style="border-color: rgba(255,255,255,0.2); margin: 20px 0;">
-                        <h6 style="color: var(--accent); margin-bottom: 15px;">📸 圖片上傳 (Images)</h6>
+                        <h6 style="color: var(--accent); margin-bottom: 15px;">📸 圖片上傳與連結 (自動壓縮為 WebP / 支援 Cloudinary)</h6>
                         <div class="mb-4 input-group-tech"
                             style="background: rgba(0,0,0,0.2); padding: 15px; border-radius: 8px; border: 1px dashed rgba(6, 182, 212, 0.3);">
-                            <label style="color: #fff;">主圖片上傳 (Main Image) - <span
+                            <label style="color: #fff;">主圖片 (Main Image) - <span
                                     style="color: #ef4444;">必填</span></label>
                             <input type="file" class="form-control mb-2" id="prod-image-file" accept="image/*"
                                 style="background: transparent; color: #fff; border: 1px solid rgba(255,255,255,0.2);">
+                            <input type="text" class="form-control form-control-sm mb-2" id="prod-image-url-input" placeholder="或直接貼上外部圖片網址 https://...">
                             <input type="hidden" id="prod-image-data" required>
                             <div class="mt-2 text-center">
                                 <img id="image-preview" src=""
@@ -377,97 +404,143 @@
     </div>
 
     <script>
-        const API_BASE_URL = 'https://kcg-api.onrender.com/api/products';
+        const esc = window.escapeHTML;
         let adminProductsDB = [];
 
-        document.addEventListener('DOMContentLoaded', function () {
-            setInterval(() => { document.getElementById('current-time').innerText = new Date().toLocaleString('zh-TW', { hour12: false }); }, 1000);
+        function handleUnauthorized(res) {
+            if (res.status === 401 || res.status === 403) {
+                alert("⛔ 管理員登入憑證已過期或權限不足，請重新登入。");
+                window.clearAuthSession(false);
+                window.location.replace('login.html');
+                return true;
+            }
+            return false;
+        }
 
-            // 🔥 1. 會員名冊 API
+        function refreshCloudinaryBadge() {
+            const cn = localStorage.getItem('kcgCloudinaryCloudName') || '';
+            const pr = localStorage.getItem('kcgCloudinaryPreset') || '';
+            const badge = document.getElementById('cloudinary-status-badge');
+            if (cn && pr) {
+                badge.textContent = `✅ 已啟用 Cloudinary (${cn})`;
+                badge.className = 'badge bg-success';
+            } else {
+                badge.textContent = '尚未設定（目前使用 WebP 壓縮）';
+                badge.className = 'badge bg-secondary';
+            }
+        }
+
+        document.addEventListener('DOMContentLoaded', function () {
+            setInterval(() => {
+                document.getElementById('current-time').innerText = new Date().toLocaleString('zh-TW', { hour12: false });
+            }, 1000);
+
+            document.getElementById('cloudinary-cloud-name').value = localStorage.getItem('kcgCloudinaryCloudName') || '';
+            document.getElementById('cloudinary-preset').value = localStorage.getItem('kcgCloudinaryPreset') || '';
+            refreshCloudinaryBadge();
+
+            document.getElementById('save-cloudinary-btn').addEventListener('click', () => {
+                localStorage.setItem('kcgCloudinaryCloudName', document.getElementById('cloudinary-cloud-name').value.trim());
+                localStorage.setItem('kcgCloudinaryPreset', document.getElementById('cloudinary-preset').value.trim());
+                refreshCloudinaryBadge();
+                alert('✅ Cloudinary 設定已儲存在此瀏覽器！');
+            });
+
             async function fetchUsersFromServer() {
                 try {
-                    const response = await fetch('https://kcg-api.onrender.com/api/users');
+                    const response = await window.authFetch('/api/users');
+                    if (handleUnauthorized(response)) return;
                     const result = await response.json();
                     if (result.status === 'success') {
                         document.getElementById('stat-users').innerText = result.data.length;
                         const usersList = document.getElementById('admin-users-list');
                         usersList.innerHTML = '';
                         result.data.forEach(user => {
-                            let roleBadge = user.role === 'admin' ? '<span class="badge bg-danger ms-2" style="font-size:0.6rem;">ADMIN</span>' : '';
-                            usersList.innerHTML += `<tr><td style="color: var(--accent); font-weight: bold;">${user.username} ${roleBadge}</td><td class="text-white">${user.name || '-'}</td><td class="text-white">${user.phone || '-'}</td><td class="text-white">${user.email || '-'}</td><td class="text-white"><small>${user.store_711 || '-'}</small></td><td style="color: #94a3b8;"><small>${user.created_at || '-'}</small></td></tr>`;
+                            const roleBadge = user.role === 'admin' ? '<span class="badge bg-danger ms-2" style="font-size:0.6rem;">ADMIN</span>' : '';
+                            usersList.innerHTML += `<tr>
+                                <td style="color: var(--accent); font-weight: bold;">${esc(user.username)} ${roleBadge}</td>
+                                <td class="text-white">${esc(user.name || '-')}</td>
+                                <td class="text-white">${esc(user.phone || '-')}</td>
+                                <td class="text-white">${esc(user.email || '-')}</td>
+                                <td class="text-white"><small>${esc(user.store_711 || '-')}</small></td>
+                                <td style="color: #94a3b8;"><small>${esc(user.created_at || '-')}</small></td>
+                            </tr>`;
                         });
                     }
                 } catch (e) { console.error(e); }
             }
 
-            // 🔥 2. 訂單管理 API (精確計算待處理與營收)
-            async function fetchOrdersFromServer() {
+            window.fetchOrdersFromServer = async function () {
                 try {
-                    const response = await fetch('https://kcg-api.onrender.com/api/orders');
+                    const response = await window.authFetch('/api/orders');
+                    if (handleUnauthorized(response)) return;
                     const result = await response.json();
                     if (result.status === 'success') {
                         const ordersDB = result.data;
 
-                        // --- 儀表板數據更新 ---
-                        // 1. 計算待處理訂單數 (狀態為: 準備出貨)
                         const pendingOrders = ordersDB.filter(o => o.status === '準備出貨').length;
                         document.getElementById('stat-orders').innerText = pendingOrders;
 
-                        // 2. 計算累積營收 (排除已取消)
                         let totalRevenue = 0;
                         ordersDB.forEach(order => {
                             if (order.status !== '已取消') {
-                                totalRevenue += order.total_amount;
+                                totalRevenue += Number(order.total_amount);
                             }
                         });
                         document.getElementById('stat-revenue').innerText = `NT$ ${totalRevenue.toLocaleString()}`;
 
-                        // ---------------------
                         const ordersList = document.getElementById('admin-orders-list');
                         ordersList.innerHTML = '';
-
                         const statusOptions = ['準備出貨', '已出貨', '已完成', '已取消'];
 
                         ordersDB.forEach(order => {
-                            const itemsSummary = order.items.map(i => `${i.product_name} x${i.quantity}`).join('<br>');
+                            const itemsSummary = (order.items || []).map(i => `${esc(i.product_name)} x${Number(i.quantity)}`).join('<br>');
 
-                            let selectHTML = `<select class="form-select form-select-sm" style="background: rgba(0,0,0,0.5); color: #fff; border: 1px solid var(--accent); cursor: pointer;" onchange="updateOrderStatus('${order.order_number}', this.value)">`;
+                            let selectHTML = `<select class="form-select form-select-sm" style="background: rgba(0,0,0,0.5); color: #fff; border: 1px solid var(--accent); cursor: pointer;" onchange="updateOrderStatus('${esc(order.order_number)}', this.value)">`;
                             statusOptions.forEach(opt => {
-                                let selected = order.status === opt ? 'selected' : '';
-                                selectHTML += `<option value="${opt}" ${selected}>${opt}</option>`;
+                                const selected = order.status === opt ? 'selected' : '';
+                                selectHTML += `<option value="${esc(opt)}" ${selected}>${esc(opt)}</option>`;
                             });
-                            selectHTML += `</select>`;
+                            selectHTML += '</select>';
 
                             ordersList.innerHTML += `
                                 <tr>
-                                    <td style="color: var(--accent); font-weight: bold; font-family: 'Orbitron';">${order.order_number}</td>
-                                    <td class="text-white">${order.shipping_name} <br><small style="color:#94a3b8;">(@${order.username})</small></td>
+                                    <td style="color: var(--accent); font-weight: bold; font-family: 'Orbitron';">${esc(order.order_number)}</td>
+                                    <td class="text-white">
+                                        ${esc(order.shipping_name)} <small style="color:#94a3b8;">(@${esc(order.username)})</small><br>
+                                        <small style="color:#cbd5e1;">📞 ${esc(order.shipping_phone || '-')}</small><br>
+                                        <small style="color:#38bdf8;">🏪 ${esc(order.shipping_store || '-')}</small>
+                                        ${order.note ? `<br><small style="color:#fbbf24;">📝 ${esc(order.note)}</small>` : ''}
+                                    </td>
                                     <td class="text-white" style="font-size: 0.85rem;">${itemsSummary}</td>
-                                    <td style="color: var(--accent); font-weight: bold;">NT$${order.order_amount || order.total_amount}</td>
+                                    <td>
+                                        <div style="color: var(--accent); font-weight: bold;">NT$${Number(order.total_amount)}</div>
+                                        <small style="color:#94a3b8;">${esc(order.payment_method_label || '')}</small>
+                                    </td>
                                     <td>${selectHTML}</td>
-                                    <td style="color: #94a3b8;"><small>${order.created_at}</small></td>
+                                    <td style="color: #94a3b8;"><small>${esc(order.created_at)}</small></td>
                                 </tr>
                             `;
                         });
                     }
                 } catch (e) { console.error(e); }
-            }
+            };
 
-            // 修改訂單狀態的觸發函數
             window.updateOrderStatus = async function (orderNumber, newStatus) {
                 try {
-                    const response = await fetch(`https://kcg-api.onrender.com/api/orders/${orderNumber}/status`, {
+                    const response = await window.authFetch(`/api/orders/${encodeURIComponent(orderNumber)}/status`, {
                         method: 'PUT',
-                        headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({ status: newStatus })
                     });
+                    if (handleUnauthorized(response)) return;
 
                     const result = await response.json();
                     if (response.ok && result.status === 'success') {
-                        // 狀態更新成功後，重新抓取資料以更新「待處理」與「累積營收」
-                        fetchOrdersFromServer();
+                        await window.fetchOrdersFromServer();
+                        await fetchProductsFromServer();
                     } else {
-                        alert("⛔ 狀態更新失敗：" + result.detail);
+                        alert("⛔ 狀態更新失敗：" + (result.detail || '未知錯誤'));
+                        await window.fetchOrdersFromServer();
                     }
                 } catch (error) {
                     console.error("Update Status Error:", error);
@@ -475,38 +548,71 @@
                 }
             };
 
-            // 🔥 3. 圖片上傳引擎
-            function setupImageUpload(fileInputId, dataInputId, previewImgId, previewTextId = null) {
+            function setupImageUpload(fileInputId, dataInputId, previewImgId, previewTextId = null, urlInputId = null) {
                 const fileInput = document.getElementById(fileInputId);
-                if (!fileInput) return;
-                fileInput.addEventListener('change', function (e) {
-                    const file = e.target.files[0];
-                    if (!file) return;
-                    if (file.size > 2 * 1024 * 1024) { alert("⚠️ 檔案過大！請選擇 2MB 以下圖片。"); this.value = ''; return; }
-                    const reader = new FileReader();
-                    reader.onload = (ev) => {
-                        const base64 = ev.target.result;
-                        document.getElementById(dataInputId).value = base64;
-                        const preview = document.getElementById(previewImgId);
-                        preview.src = base64; preview.style.display = 'inline-block';
-                        if (previewTextId) document.getElementById(previewTextId).style.display = 'none';
-                    };
-                    reader.readAsDataURL(file);
-                });
+                if (fileInput) {
+                    fileInput.addEventListener('change', async function (e) {
+                        const file = e.target.files[0];
+                        if (!file) return;
+                        if (file.size > 10 * 1024 * 1024) {
+                            alert("⚠️ 圖片檔案過大（請選擇 10MB 以下檔案）。");
+                            this.value = '';
+                            return;
+                        }
+                        if (previewTextId) {
+                            const txt = document.getElementById(previewTextId);
+                            txt.style.display = 'block';
+                            txt.textContent = '⏳ 正在壓縮與處理圖片...';
+                        }
+                        try {
+                            const uploaded = await window.uploadProductImage(file);
+                            document.getElementById(dataInputId).value = uploaded.url;
+                            if (urlInputId && uploaded.mode === 'cloudinary') {
+                                document.getElementById(urlInputId).value = uploaded.url;
+                            }
+                            const preview = document.getElementById(previewImgId);
+                            preview.src = uploaded.url;
+                            preview.style.display = 'inline-block';
+                            if (previewTextId) {
+                                const txt = document.getElementById(previewTextId);
+                                txt.style.display = 'block';
+                                txt.textContent = uploaded.mode === 'cloudinary'
+                                    ? '✅ 已上傳至 Cloudinary 圖床'
+                                    : '✅ 已壓縮為輕量 WebP';
+                            }
+                        } catch (err) {
+                            alert('⛔ 圖片處理失敗：' + err.message);
+                            this.value = '';
+                        }
+                    });
+                }
+
+                if (urlInputId) {
+                    const urlInput = document.getElementById(urlInputId);
+                    urlInput?.addEventListener('input', function () {
+                        const val = this.value.trim();
+                        if (val.startsWith('http://') || val.startsWith('https://')) {
+                            document.getElementById(dataInputId).value = val;
+                            const preview = document.getElementById(previewImgId);
+                            preview.src = val;
+                            preview.style.display = 'inline-block';
+                            if (previewTextId) document.getElementById(previewTextId).style.display = 'none';
+                        }
+                    });
+                }
             }
 
-            setupImageUpload('prod-image-file', 'prod-image-data', 'image-preview', 'image-preview-text');
+            setupImageUpload('prod-image-file', 'prod-image-data', 'image-preview', 'image-preview-text', 'prod-image-url-input');
             setupImageUpload('prod-gallery-file-1', 'prod-gallery-data-1', 'gallery-preview-1');
             setupImageUpload('prod-gallery-file-2', 'prod-gallery-data-2', 'gallery-preview-2');
             setupImageUpload('prod-gallery-file-3', 'prod-gallery-data-3', 'gallery-preview-3');
 
             fetchUsersFromServer();
-            fetchOrdersFromServer();
+            window.fetchOrdersFromServer();
             fetchProductsFromServer();
 
             document.getElementById('product-form').addEventListener('submit', (e) => { e.preventDefault(); saveProduct(); });
 
-            // 記憶頁籤
             document.querySelectorAll('#v-pills-tab button').forEach(tab => {
                 tab.addEventListener('shown.bs.tab', (e) => { localStorage.setItem('lastActiveAdminTab', e.target.id); });
             });
@@ -514,10 +620,9 @@
             if (savedTab) { const t = document.getElementById(savedTab); if (t) new bootstrap.Tab(t).show(); }
         });
 
-        // 🔥 商品 CRUD 功能
         async function fetchProductsFromServer() {
             try {
-                const response = await fetch(API_BASE_URL);
+                const response = await fetch(`${window.KCG_CONFIG.API_BASE}/api/products`);
                 const result = await response.json();
                 if (result.status === 'success') {
                     adminProductsDB = result.data;
@@ -537,9 +642,24 @@
             const catMap = { 'figure': '景品模型', 'card': '稀有卡片', 'clothes': '潮流服飾', 'music': '音樂周邊', 'other': '其他配件' };
             adminProductsDB.forEach(p => {
                 if (p.stock <= 5) low++;
-                let sCol = p.stock <= 5 ? '#ef4444' : 'var(--accent)';
-                let gal = p.gallery && p.gallery.length > 0 ? `<span class="badge bg-info text-dark" style="font-size: 0.7rem; margin-left: 5px;">+${p.gallery.length}圖</span>` : '';
-                list.innerHTML += `<tr><td style="color: #94a3b8;">#${p.id.toString().padStart(3, '0')}</td><td class="text-white"><div class="d-flex align-items-center gap-3"><img src="${p.image}" style="width: 40px; height: 40px; object-fit: cover; border-radius: 6px; border: 1px solid rgba(255,255,255,0.1);" onerror="this.src='../assets/images/logo.png'"><div>${p.name}${gal}</div></div></td><td class="text-white"><small class="badge bg-secondary">${catMap[p.category] || p.category}</small></td><td class="text-white">NT$${p.price}</td><td style="font-weight: bold; font-family: var(--font-title); color: ${sCol};">${p.stock}</td><td><button class="btn btn-outline-info btn-admin-action" onclick="openProductModal(${p.id})">✏️ 編輯</button><button class="btn btn-outline-danger btn-admin-action" onclick="deleteProduct(${p.id})">🗑️ 刪除</button></td></tr>`;
+                const sCol = p.stock <= 5 ? '#ef4444' : 'var(--accent)';
+                const gal = p.gallery && p.gallery.length > 0 ? `<span class="badge bg-info text-dark" style="font-size: 0.7rem; margin-left: 5px;">+${p.gallery.length}圖</span>` : '';
+                list.innerHTML += `<tr>
+                    <td style="color: #94a3b8;">#${String(p.id).padStart(3, '0')}</td>
+                    <td class="text-white">
+                        <div class="d-flex align-items-center gap-3">
+                            <img src="${esc(window.safeImageSrc(p.image, true))}" style="width: 40px; height: 40px; object-fit: cover; border-radius: 6px; border: 1px solid rgba(255,255,255,0.1);" onerror="this.src='../assets/images/logo.png'">
+                            <div>${esc(p.name)}${gal}</div>
+                        </div>
+                    </td>
+                    <td class="text-white"><small class="badge bg-secondary">${esc(catMap[p.category] || p.category)}</small></td>
+                    <td class="text-white">NT$${Number(p.price)}</td>
+                    <td style="font-weight: bold; font-family: var(--font-title); color: ${sCol};">${Number(p.stock)}</td>
+                    <td>
+                        <button class="btn btn-outline-info btn-admin-action" onclick="openProductModal(${Number(p.id)})">✏️ 編輯</button>
+                        <button class="btn btn-outline-danger btn-admin-action" onclick="deleteProduct(${Number(p.id)})">🗑️ 刪除</button>
+                    </td>
+                </tr>`;
             });
             document.getElementById('stat-low-stock').innerText = low;
         }
@@ -548,8 +668,19 @@
             document.getElementById(dataId).value = imgUrl;
             document.getElementById(fileId).value = '';
             const p = document.getElementById(previewId);
-            if (imgUrl) { p.src = imgUrl; p.style.display = 'inline-block'; if (textId) document.getElementById(textId).style.display = 'none'; }
-            else { p.src = ''; p.style.display = 'none'; if (textId) document.getElementById(textId).style.display = 'block'; }
+            if (imgUrl) {
+                p.src = imgUrl;
+                p.style.display = 'inline-block';
+                if (textId) document.getElementById(textId).style.display = 'none';
+            } else {
+                p.src = '';
+                p.style.display = 'none';
+                if (textId) {
+                    const txt = document.getElementById(textId);
+                    txt.textContent = '尚未選擇圖片';
+                    txt.style.display = 'block';
+                }
+            }
         }
 
         function openProductModal(id = null) {
@@ -564,6 +695,8 @@
                     document.getElementById('prod-price').value = p.price;
                     document.getElementById('prod-stock').value = p.stock;
                     document.getElementById('prod-category').value = p.category;
+                    document.getElementById('prod-description').value = p.description || '';
+                    document.getElementById('prod-image-url-input').value = (p.image || '').startsWith('http') ? p.image : '';
                     resetImagePreview('prod-image-data', 'image-preview', 'prod-image-file', 'image-preview-text', p.image);
                     resetImagePreview('prod-gallery-data-1', 'gallery-preview-1', 'prod-gallery-file-1', null, p.gallery?.[0] || '');
                     resetImagePreview('prod-gallery-data-2', 'gallery-preview-2', 'prod-gallery-file-2', null, p.gallery?.[1] || '');
@@ -572,6 +705,8 @@
             } else {
                 document.getElementById('productModalLabel').innerText = "➕ 新增商品 (NEW PRODUCT)";
                 document.getElementById('prod-id').value = '';
+                document.getElementById('prod-description').value = '';
+                document.getElementById('prod-image-url-input').value = '';
                 resetImagePreview('prod-image-data', 'image-preview', 'prod-image-file', 'image-preview-text', '');
                 resetImagePreview('prod-gallery-data-1', 'gallery-preview-1', 'prod-gallery-file-1', null, '');
                 resetImagePreview('prod-gallery-data-2', 'gallery-preview-2', 'prod-gallery-file-2', null, '');
@@ -583,23 +718,36 @@
         async function saveProduct() {
             const id = document.getElementById('prod-id').value;
             const img = document.getElementById('prod-image-data').value;
-            if (!img) { alert("⚠️ 請務必上傳主圖片！"); return; }
+            if (!img) { alert("⚠️ 請務必上傳或填入主圖片！"); return; }
             const data = {
                 name: document.getElementById('prod-name').value.trim(),
-                price: parseInt(document.getElementById('prod-price').value),
-                stock: parseInt(document.getElementById('prod-stock').value),
+                price: parseInt(document.getElementById('prod-price').value, 10),
+                stock: parseInt(document.getElementById('prod-stock').value, 10),
                 category: document.getElementById('prod-category').value,
+                description: document.getElementById('prod-description').value.trim(),
                 image: img,
-                gallery: [document.getElementById('prod-gallery-data-1').value, document.getElementById('prod-gallery-data-2').value, document.getElementById('prod-gallery-data-3').value].filter(i => i !== "")
+                gallery: [
+                    document.getElementById('prod-gallery-data-1').value,
+                    document.getElementById('prod-gallery-data-2').value,
+                    document.getElementById('prod-gallery-data-3').value
+                ].filter(i => i !== "")
             };
             const btn = document.querySelector('#product-form button[type="submit"]');
             const orig = btn.innerText; btn.disabled = true; btn.innerText = "⏳ 傳輸中...";
             try {
-                const res = await fetch(id ? `${API_BASE_URL}/${id}` : API_BASE_URL, { method: id ? 'PUT' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
-                if ((await res.json()).status === 'success') {
+                const path = id ? `/api/products/${id}` : '/api/products';
+                const res = await window.authFetch(path, {
+                    method: id ? 'PUT' : 'POST',
+                    body: JSON.stringify(data)
+                });
+                if (handleUnauthorized(res)) return;
+                const result = await res.json();
+                if (res.ok && result.status === 'success') {
                     alert("✅ 儲存成功！");
                     bootstrap.Modal.getInstance(document.getElementById('productModal')).hide();
                     await fetchProductsFromServer();
+                } else {
+                    alert("⛔ 儲存失敗：" + (result.detail || '請檢查欄位'));
                 }
             } catch (e) { alert("⛔ 失敗！請檢查後端。"); }
             finally { btn.disabled = false; btn.innerText = orig; }
@@ -608,8 +756,11 @@
         async function deleteProduct(id) {
             if (confirm("⚠️ 確定要永久刪除此商品嗎？")) {
                 try {
-                    const res = await fetch(`${API_BASE_URL}/${id}`, { method: 'DELETE' });
-                    if ((await res.json()).status === 'success') await fetchProductsFromServer();
+                    const res = await window.authFetch(`/api/products/${id}`, { method: 'DELETE' });
+                    if (handleUnauthorized(res)) return;
+                    const result = await res.json();
+                    if (res.ok && result.status === 'success') await fetchProductsFromServer();
+                    else alert("⛔ 刪除失敗：" + (result.detail || '未知錯誤'));
                 } catch (e) { alert("⛔ 刪除失敗！"); }
             }
         }

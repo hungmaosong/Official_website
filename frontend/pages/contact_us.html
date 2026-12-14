@@ -87,8 +87,19 @@
         </div>
     </section>
 
+    <script src="../js/config.js"></script>
     <script src="../js/layout.js"></script>
     <script src="../js/main.js"></script>
+    <script>
+        document.querySelectorAll('#contact_grid a[href="#"]').forEach(link => {
+            link.removeAttribute('target');
+            link.addEventListener('click', (e) => {
+                e.preventDefault();
+                const name = link.querySelector('h3')?.textContent || '此頻道';
+                alert(`🚧 ${name} 連結尚未開放，請先透過 YouTube 頻道聯繫我們！`);
+            });
+        });
+    </script>
 </body>
 
 </html>

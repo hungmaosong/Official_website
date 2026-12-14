@@ -2,7 +2,6 @@
 
 let currentCaptcha = '';
 
-// 🎲 產生 4 碼隨機數字驗證碼 (純數字版)
 function generateCaptcha() {
   const chars = '0123456789';
   let captcha = '';
@@ -12,7 +11,6 @@ function generateCaptcha() {
   return captcha;
 }
 
-// 🔄 更新畫面上的驗證碼
 function refreshCaptcha() {
   const captchaDisplay = document.getElementById('captcha-code');
   if (captchaDisplay) {
@@ -21,7 +19,6 @@ function refreshCaptcha() {
   }
 }
 
-// 👁️ 綁定密碼眼睛按鈕的輔助函數
 function bindEyeToggle(btnId, inputId) {
   const btn = document.getElementById(btnId);
   const input = document.getElementById(inputId);
@@ -39,18 +36,12 @@ function bindEyeToggle(btnId, inputId) {
 }
 
 document.addEventListener('DOMContentLoaded', () => {
-  // ==========================================
-  // 👁️ UI 互動：綁定所有密碼顯示按鈕
-  // ==========================================
-  bindEyeToggle('togglePassword', 'password'); // 登入頁
-  bindEyeToggle('toggleRegPassword', 'reg-password'); // 註冊頁
-  bindEyeToggle('toggleRegPasswordConfirm', 'reg-password-confirm'); // 註冊確認
-  bindEyeToggle('toggleForgotNewPwd', 'forgot-new-password'); // 忘記密碼新密碼
-  bindEyeToggle('toggleForgotConfirmPwd', 'forgot-confirm-password'); // 忘記密碼確認密碼
+  bindEyeToggle('togglePassword', 'password');
+  bindEyeToggle('toggleRegPassword', 'reg-password');
+  bindEyeToggle('toggleRegPasswordConfirm', 'reg-password-confirm');
+  bindEyeToggle('toggleForgotNewPwd', 'forgot-new-password');
+  bindEyeToggle('toggleForgotConfirmPwd', 'forgot-confirm-password');
 
-  // ==========================================
-  // 🛡️ UI 互動：初始化登入頁的驗證碼
-  // ==========================================
   const captchaRefreshBtn = document.getElementById('refresh-captcha');
   if (captchaRefreshBtn) {
     refreshCaptcha();
@@ -58,7 +49,7 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   // ==========================================
-  // 🛡️ 註冊邏輯 (API 連線)
+  // 註冊邏輯
   // ==========================================
   const registerForm = document.getElementById('register-form');
   if (registerForm) {
@@ -66,9 +57,7 @@ document.addEventListener('DOMContentLoaded', () => {
       e.preventDefault();
 
       const password = document.getElementById('reg-password').value;
-      const confirmPassword = document.getElementById(
-        'reg-password-confirm',
-      ).value;
+      const confirmPassword = document.getElementById('reg-password-confirm').value;
 
       if (password !== confirmPassword) {
         alert('⚠️ 錯誤：兩次輸入的密碼不一致，請重新確認！');
@@ -81,25 +70,20 @@ document.addEventListener('DOMContentLoaded', () => {
         name: document.getElementById('reg-name').value.trim(),
         phone: document.getElementById('reg-phone').value.trim(),
         email: document.getElementById('reg-email').value.trim(),
-        store_711: document.getElementById('reg-store').value,
+        store_711: document.getElementById('reg-store').value.trim(),
       };
 
-      const submitBtn = document.querySelector(
-        '#register-form button[type="submit"]',
-      );
+      const submitBtn = document.querySelector('#register-form button[type="submit"]');
       const originalText = submitBtn.innerText;
       submitBtn.disabled = true;
       submitBtn.innerText = '⏳ 伺服器連線中...';
 
       try {
-        const response = await fetch(
-          'https://kcg-api.onrender.com/api/register',
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(userData),
-          },
-        );
+        const response = await fetch(`${window.KCG_CONFIG.API_BASE}/api/register`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(userData),
+        });
 
         const result = await response.json();
 
@@ -107,11 +91,14 @@ document.addEventListener('DOMContentLoaded', () => {
           alert(result.message + '\n\n系統即將引導您前往登入畫面...');
           window.location.href = 'login.html';
         } else {
-          alert('⛔ 註冊失敗：' + (result.detail || '伺服器發生錯誤'));
+          const detail = Array.isArray(result.detail)
+            ? result.detail.map((d) => d.msg).join('\n')
+            : result.detail;
+          alert('⛔ 註冊失敗：' + (detail || '伺服器發生錯誤'));
         }
       } catch (error) {
         console.error('API 錯誤:', error);
-        alert('⚠️ 無法連線至伺服器，請確認您的 Python 伺服器正在運行中。');
+        alert('⚠️ 無法連線至伺服器，免費方案可能正在喚醒中，請稍後再試。');
       } finally {
         submitBtn.disabled = false;
         submitBtn.innerText = originalText;
@@ -120,7 +107,7 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   // ==========================================
-  // 🔑 登入邏輯 (API 連線)
+  // 登入邏輯 (取得 JWT Token)
   // ==========================================
   const loginForm = document.getElementById('login-form');
   if (loginForm) {
@@ -140,15 +127,13 @@ document.addEventListener('DOMContentLoaded', () => {
         password: document.getElementById('password').value,
       };
 
-      const submitBtn = document.querySelector(
-        '#login-form button[type="submit"]',
-      );
+      const submitBtn = document.querySelector('#login-form button[type="submit"]');
       const originalText = submitBtn.innerText;
       submitBtn.disabled = true;
       submitBtn.innerText = '⏳ 身份核對中...';
 
       try {
-        const response = await fetch('https://kcg-api.onrender.com/api/login', {
+        const response = await fetch(`${window.KCG_CONFIG.API_BASE}/api/login`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(loginData),
@@ -156,31 +141,31 @@ document.addEventListener('DOMContentLoaded', () => {
 
         const result = await response.json();
 
-        if (response.ok && result.status === 'success') {
-          // 👇 從這裡開始替換 👇
+        if (response.ok && result.status === 'success' && result.token) {
           const userData = result.data;
 
-          // 1. 存入符合 layout.js 期望的正確鑰匙名稱！
+          localStorage.setItem('authToken', result.token);
           localStorage.setItem('isLoggedIn', 'true');
           localStorage.setItem('username', userData.username);
-          localStorage.setItem('name', userData.name); // 修正：改回原本的 'name'
-          localStorage.setItem('userStore', userData.store_711); // 補回：門市資料
-          localStorage.setItem('userPhone', userData.phone); // 順便補上電話信箱
-          localStorage.setItem('userEmail', userData.email);
+          localStorage.setItem('userRole', userData.role || 'user');
+          localStorage.setItem('name', userData.name || '');
+          localStorage.setItem('userStore', userData.store_711 || '');
+          localStorage.setItem('userPhone', userData.phone || '');
+          localStorage.setItem('userEmail', userData.email || '');
 
-          // 2. 決定彈出視窗要顯示的名稱 (如果有設定名字就顯示名字，沒有就顯示帳號)
           const displayName = userData.name || userData.username;
+          const urlParams = new URLSearchParams(window.location.search);
+          const nextTarget = urlParams.get('next');
 
-          if (userData.role === 'admin') {
+          if (userData.role === 'admin' && !nextTarget) {
             alert(
               `歡迎回來，指揮官 [ ${displayName} ]。\n系統已解除最高權限限制。`,
             );
             window.location.href = 'admin.html';
           } else {
             alert(`登入成功，歡迎 [ ${displayName} ] 加入 KCG 總部。`);
-            window.location.href = '../index.html';
+            window.location.href = nextTarget === 'checkout' ? 'checkout.html' : '../index.html';
           }
-          // 👆 替換到這裡結束 👆
         } else {
           alert('⛔ 驗證失敗：' + (result.detail || '帳號或密碼錯誤'));
           document.getElementById('password').value = '';
@@ -192,7 +177,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
       } catch (error) {
         console.error('API 錯誤:', error);
-        alert('⚠️ 無法連線至伺服器，請確認您的 Python 伺服器正在運行中。');
+        alert('⚠️ 無法連線至伺服器，免費方案可能正在喚醒中，請稍候再試。');
       } finally {
         submitBtn.disabled = false;
         submitBtn.innerText = originalText;
@@ -201,7 +186,7 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   // ==========================================
-  // 🔄 忘記密碼系統 (純前端模擬)
+  // 忘記密碼系統 (後端驗證碼 API)
   // ==========================================
   const forgotPwdForm = document.getElementById('forgot-password-form');
   if (forgotPwdForm) {
@@ -212,11 +197,12 @@ document.addEventListener('DOMContentLoaded', () => {
     const newPwd = document.getElementById('forgot-new-password');
     const confirmPwd = document.getElementById('forgot-confirm-password');
     const submitBtn = document.getElementById('reset-password-submit');
+    const toggleNewBtn = document.getElementById('toggleForgotNewPwd');
+    const toggleConfirmBtn = document.getElementById('toggleForgotConfirmPwd');
 
-    let generatedCode = '';
     let timer = null;
 
-    sendCodeBtn.onclick = function () {
+    sendCodeBtn.onclick = async function () {
       const userVal = forgotUsername.value.trim();
       const emailVal = forgotEmail.value.trim();
 
@@ -225,41 +211,60 @@ document.addEventListener('DOMContentLoaded', () => {
         return;
       }
 
-      generatedCode = Math.floor(100000 + Math.random() * 900000).toString();
-      alert(
-        `📧 【系統模擬發信】\n\n已發送驗證碼至：${emailVal}\n\n您的驗證碼為：${generatedCode}\n(請將此代碼填入下方驗證碼欄位)`,
-      );
-
-      forgotCode.disabled = false;
-      newPwd.disabled = false;
-      confirmPwd.disabled = false;
-      submitBtn.disabled = false;
-
       sendCodeBtn.disabled = true;
-      let countdown = 60;
-      sendCodeBtn.textContent = `已發送 (${countdown}s)`;
+      sendCodeBtn.textContent = '發送中...';
 
-      if (timer) clearInterval(timer);
-      timer = setInterval(() => {
-        countdown--;
-        if (countdown > 0) {
-          sendCodeBtn.textContent = `已發送 (${countdown}s)`;
-        } else {
-          clearInterval(timer);
+      try {
+        const res = await fetch(`${window.KCG_CONFIG.API_BASE}/api/forgot-password`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username: userVal, email: emailVal }),
+        });
+        const result = await res.json();
+
+        if (!res.ok) {
+          alert('⛔ ' + (result.detail || '無法發送驗證碼'));
           sendCodeBtn.disabled = false;
-          sendCodeBtn.textContent = '重寄驗證碼';
+          sendCodeBtn.textContent = '發送驗證碼';
+          return;
         }
-      }, 1000);
+
+        if (result.dev_code) {
+          alert(`📧 【開發模式測試驗證碼】\n\n您的驗證碼為：${result.dev_code}`);
+        } else {
+          alert(`📧 ${result.message}`);
+        }
+
+        forgotCode.disabled = false;
+        newPwd.disabled = false;
+        confirmPwd.disabled = false;
+        submitBtn.disabled = false;
+        if (toggleNewBtn) toggleNewBtn.disabled = false;
+        if (toggleConfirmBtn) toggleConfirmBtn.disabled = false;
+
+        let countdown = 60;
+        sendCodeBtn.textContent = `已發送 (${countdown}s)`;
+        if (timer) clearInterval(timer);
+        timer = setInterval(() => {
+          countdown--;
+          if (countdown > 0) {
+            sendCodeBtn.textContent = `已發送 (${countdown}s)`;
+          } else {
+            clearInterval(timer);
+            sendCodeBtn.disabled = false;
+            sendCodeBtn.textContent = '重寄驗證碼';
+          }
+        }, 1000);
+      } catch (err) {
+        console.error(err);
+        alert('⚠️ 無法連線至伺服器，請稍後再試。');
+        sendCodeBtn.disabled = false;
+        sendCodeBtn.textContent = '發送驗證碼';
+      }
     };
 
-    forgotPwdForm.onsubmit = function (e) {
+    forgotPwdForm.onsubmit = async function (e) {
       e.preventDefault();
-
-      if (forgotCode.value.trim() !== generatedCode) {
-        alert('⛔ 驗證碼錯誤或已失效，請重新輸入！');
-        forgotCode.focus();
-        return;
-      }
 
       if (newPwd.value !== confirmPwd.value) {
         alert('⚠️ 兩次輸入的新密碼不一致，請重新確認！');
@@ -267,12 +272,39 @@ document.addEventListener('DOMContentLoaded', () => {
         return;
       }
 
-      alert('🎉 密碼重置成功！(前端模擬)\n請使用您的新密碼重新登入系統。');
-      const modal = bootstrap.Modal.getInstance(
-        document.getElementById('forgotPasswordModal'),
-      );
-      if (modal) modal.hide();
-      window.location.reload();
+      submitBtn.disabled = true;
+      const origText = submitBtn.innerText;
+      submitBtn.innerText = '⏳ 驗證並重設中...';
+
+      try {
+        const res = await fetch(`${window.KCG_CONFIG.API_BASE}/api/reset-password`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            username: forgotUsername.value.trim(),
+            code: forgotCode.value.trim(),
+            new_password: newPwd.value,
+          }),
+        });
+        const result = await res.json();
+
+        if (res.ok && result.status === 'success') {
+          alert('🎉 ' + result.message);
+          const modal = bootstrap.Modal.getInstance(
+            document.getElementById('forgotPasswordModal'),
+          );
+          if (modal) modal.hide();
+          window.location.reload();
+        } else {
+          alert('⛔ 重設失敗：' + (result.detail || '驗證碼無效'));
+        }
+      } catch (err) {
+        console.error(err);
+        alert('⚠️ 無法連線至伺服器，請稍後再試。');
+      } finally {
+        submitBtn.disabled = false;
+        submitBtn.innerText = origText;
+      }
     };
   }
 });

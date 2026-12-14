@@ -73,14 +73,13 @@
                         </div>
 
                         <div class="mb-4 input-group-tech">
-                            <label for="reg-store">預設補給站 (7-11 取貨門市)</label>
-                            <select class="form-control" id="reg-store" required style="cursor: pointer;">
-                                <option value="" disabled selected>-- 啟動電子地圖，選擇取貨點 --</option>
-                                <option value="台北-信義區-鑫信義門市">台北市信義區 - 鑫信義門市 (店號: 123456)</option>
-                                <option value="台中-西屯區-逢甲門市">台中市西屯區 - 逢甲門市 (店號: 234567)</option>
-                                <option value="高雄-大寮區-鳳林門市">高雄市大寮區 - 鳳林門市 (店號: 345678)</option>
-                                <option value="花蓮-新城鄉-太魯閣門市">花蓮縣新城鄉 - 太魯閣門市 (店號: 456789)</option>
-                            </select>
+                            <div class="d-flex justify-content-between align-items-center mb-1">
+                                <label for="reg-store" class="mb-0">預設 7-11 取貨門市</label>
+                                <a href="https://emap.pcsc.com.tw/" target="_blank" rel="noopener noreferrer"
+                                    style="font-size: 0.8rem; color: var(--accent); text-decoration: none;">查詢門市店號 ↗</a>
+                            </div>
+                            <input type="text" class="form-control" id="reg-store"
+                                placeholder="請輸入 7-11 店名或 6 碼店號（例：鑫信義門市 123456）" required>
                         </div>
 
                         <div class="d-grid gap-3 mt-4">
@@ -95,6 +94,7 @@
         </div>
     </section>
 
+    <script src="../js/config.js"></script>
     <script src="../js/layout.js"></script>
     <script src="../js/auth.js"></script>
 </body>

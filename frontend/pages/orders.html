@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>KCG君王卡牌研究室 - 我的訂單</title>
+
+    <link rel="icon" href="../assets/images/logo.ico" type="image/x-icon">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link
+        href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&family=Orbitron:wght@500;700&display=swap"
+        rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0-alpha1/dist/css/bootstrap.min.css" rel="stylesheet">
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0-alpha1/dist/js/bootstrap.bundle.min.js"></script>
+    <link rel="stylesheet" href="../css/main.css">
+</head>
+
+<body>
+    <section class="products-section">
+        <div class="container" style="padding-top: 40px; padding-bottom: 60px;">
+            <div class="text-center mb-5">
+                <h2 class="section-title">我的訂單 <span class="highlight">MY ORDERS</span></h2>
+            </div>
+
+            <div id="my-orders-container" class="row g-4">
+                <div class="col-12 text-center py-5" style="color: #94a3b8;">
+                    ⏳ 正在從總部伺服器載入訂單紀錄...
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <script src="../js/config.js"></script>
+    <script src="../js/layout.js"></script>
+    <script>
+        document.addEventListener('DOMContentLoaded', async () => {
+            const container = document.getElementById('my-orders-container');
+            const hasToken = localStorage.getItem('isLoggedIn') === 'true' && Boolean(localStorage.getItem('authToken'));
+            if (!hasToken) {
+                window.location.replace('login.html');
+                return;
+            }
+
+            const statusBadgeColor = (status) => {
+                if (status === '已完成') return 'bg-success';
+                if (status === '已出貨') return 'bg-info text-dark';
+                if (status === '已取消') return 'bg-secondary';
+                return 'bg-warning text-dark';
+            };
+
+            try {
+                const res = await window.authFetch('/api/my-orders');
+                if (res.status === 401) {
+                    window.location.replace('login.html');
+                    return;
+                }
+                const result = await res.json();
+                if (!res.ok || result.status !== 'success') {
+                    container.innerHTML = `<div class="col-12 text-center text-danger py-5">無法取得訂單：${window.escapeHTML(result.detail || '未知錯誤')}</div>`;
+                    return;
+                }
+
+                const orders = result.data || [];
+                if (orders.length === 0) {
+                    container.innerHTML = `
+                        <div class="col-12 text-center py-5">
+                            <p style="color: #94a3b8; font-size: 1.1rem;">您目前還沒有任何訂單紀錄。</p>
+                            <a href="products.html" class="btn btn-outline-info mt-2">前往商品庫</a>
+                        </div>`;
+                    return;
+                }
+
+                container.innerHTML = orders.map(o => {
+                    const itemsHTML = (o.items || []).map(i => `
+                        <li class="d-flex justify-content-between py-1" style="border-bottom: 1px solid rgba(255,255,255,0.05);">
+                            <span class="text-white">${window.escapeHTML(i.product_name)} × ${Number(i.quantity)}</span>
+                            <span style="color: var(--accent);">NT$${Number(i.price) * Number(i.quantity)}</span>
+                        </li>
+                    `).join('');
+
+                    return `
+                        <div class="col-12 col-lg-6">
+                            <div class="tech-card p-4 h-100" style="background: rgba(15, 23, 42, 0.85);">
+                                <div class="d-flex justify-content-between align-items-center mb-3 pb-2" style="border-bottom: 1px solid rgba(6, 182, 212, 0.25);">
+                                    <div>
+                                        <span style="color: var(--accent); font-family: var(--font-title); font-weight: bold;">${window.escapeHTML(o.order_number)}</span>
+                                        <div style="color: #94a3b8; font-size: 0.8rem;">${window.escapeHTML(o.created_at)}</div>
+                                    </div>
+                                    <span class="badge ${statusBadgeColor(o.status)} px-3 py-2">${window.escapeHTML(o.status)}</span>
+                                </div>
+                                <ul class="list-unstyled mb-3">${itemsHTML}</ul>
+                                <div style="font-size: 0.88rem; color: #cbd5e1;" class="mb-3">
+                                    <div>📦 取貨門市：${window.escapeHTML(o.shipping_store)}</div>
+                                    <div>👤 收件資訊：${window.escapeHTML(o.shipping_name)}（${window.escapeHTML(o.shipping_phone)}）</div>
+                                    <div>💳 付款方式：${window.escapeHTML(o.payment_method_label)}（${window.escapeHTML(o.payment_status)}）</div>
+                                    ${o.note ? `<div>📝 備註：${window.escapeHTML(o.note)}</div>` : ''}
+                                </div>
+                                <div class="d-flex justify-content-between align-items-center pt-2" style="border-top: 1px solid rgba(255,255,255,0.1);">
+                                    <span style="color: #94a3b8;">訂單總金額</span>
+                                    <span style="color: var(--accent); font-family: var(--font-title); font-size: 1.3rem; font-weight: bold;">NT$${Number(o.total_amount)}</span>
+                                </div>
+                            </div>
+                        </div>
+                    `;
+                }).join('');
+            } catch (err) {
+                console.error(err);
+                container.innerHTML = '<div class="col-12 text-center text-warning py-5">⚠️ 無法連線至伺服器，免費方案可能正在喚醒中，請稍後重試。</div>';
+            }
+        });
+    </script>
+</body>
+
+</html>

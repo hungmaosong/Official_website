@@ -1,30 +1,55 @@
-# backend/config/database.py
+"""Database engine and session configuration."""
+import os
+from pathlib import Path
+
+from dotenv import load_dotenv
 from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker, declarative_base
+from sqlalchemy.orm import declarative_base, sessionmaker
 
-# # 資料庫網址 (sqlite:/// 代表使用本地端的 sqlite 檔案)
-# # 這會在你的 backend 資料夾下產生一個 kcg_database.db 的檔案
-# SQLALCHEMY_DATABASE_URL = "sqlite:///./kcg_database.db"
+# Load root .env if present (no-op in Render where env vars are injected)
+ROOT_ENV = Path(__file__).resolve().parents[2] / ".env"
+load_dotenv(ROOT_ENV)
 
-# # 建立引擎 (connect_args 是專門給 SQLite 用的設定，防止多執行緒報錯)
-# engine = create_engine(
-#     SQLALCHEMY_DATABASE_URL, connect_args={"check_same_thread": False}
-# )
+RAW_DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
 
-# 🔥 換成 Neon 的 PostgreSQL 連線網址
-SQLALCHEMY_DATABASE_URL = "postgresql://neondb_owner:npg_nDOR9VsJij3f@ep-sweet-snow-a10qd35r-pooler.ap-southeast-1.aws.neon.tech/neondb?sslmode=require&channel_binding=require"
+# Handle accidental 'psql ...' or surrounding quotes copied from Neon Console
+if RAW_DATABASE_URL.startswith("psql "):
+    RAW_DATABASE_URL = RAW_DATABASE_URL[5:].strip()
+RAW_DATABASE_URL = RAW_DATABASE_URL.strip("'\"")
 
-# ⚠️ 注意：把 connect_args={"check_same_thread": False} 刪掉，PostgreSQL 不需要這個
-engine = create_engine(SQLALCHEMY_DATABASE_URL)
+if not RAW_DATABASE_URL:
+    RAW_DATABASE_URL = "sqlite:///./kcg_database.db"
+    print("⚠️ DATABASE_URL 未設定，暫時使用本地 SQLite (kcg_database.db)。")
 
-# 建立與資料庫溝通的 Session (對話期)
+# Normalize postgres:// -> postgresql:// for SQLAlchemy 2.x compatibility
+if RAW_DATABASE_URL.startswith("postgres://"):
+    SQLALCHEMY_DATABASE_URL = RAW_DATABASE_URL.replace("postgres://", "postgresql://", 1)
+else:
+    SQLALCHEMY_DATABASE_URL = RAW_DATABASE_URL
+
+IS_SQLITE = SQLALCHEMY_DATABASE_URL.startswith("sqlite")
+
+if IS_SQLITE:
+    engine = create_engine(
+        SQLALCHEMY_DATABASE_URL,
+        connect_args={"check_same_thread": False},
+    )
+else:
+    # Neon PostgreSQL sleeps after inactivity; pool_pre_ping prevents stale SSL 500 errors.
+    engine = create_engine(
+        SQLALCHEMY_DATABASE_URL,
+        pool_pre_ping=True,
+        pool_recycle=300,
+        pool_size=5,
+        max_overflow=5,
+    )
+
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
-
-# 建立基礎類別，我們之後的資料表都會繼承它
 Base = declarative_base()
 
-# 取得資料庫連線的依賴函數 (給 API 用的)
+
 def get_db():
+    """Provide a transactional SQLAlchemy session per request."""
     db = SessionLocal()
     try:
         yield db

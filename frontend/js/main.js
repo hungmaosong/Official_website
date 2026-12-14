@@ -1,22 +1,26 @@
 // frontend/js/main.js
 
 document.addEventListener('DOMContentLoaded', async () => {
+  const isInnerPage = window.location.pathname.includes('/pages/');
+  const esc = window.escapeHTML || ((v) => String(v ?? ''));
+  const imgSafe = window.safeImageSrc || ((s) => s);
+
   // ==========================================
-  // 🔥 0. 全域資料庫判定引擎 (Sync with Python Backend)
+  // 0. 讀取後端商品資料庫
   // ==========================================
   let appProducts = [];
+  let loadedFromServer = false;
 
   try {
-    console.log('連線至 Python 伺服器中...');
-    const response = await fetch('https://kcg-api.onrender.com/api/products');
+    const response = await fetch(`${window.KCG_CONFIG.API_BASE}/api/products`);
     const data = await response.json();
 
-    if (data.status === 'success') {
+    if (response.ok && data.status === 'success') {
       appProducts = data.data;
-      console.log('✅ 成功從 Python 後端取得商品資料！', appProducts);
+      loadedFromServer = true;
     }
   } catch (error) {
-    console.error('⚠️ 無法連線至後端伺服器，切換為本地備用資料庫...', error);
+    console.warn('⚠️ 無法連線至後端伺服器，切換為本地備用資料...', error);
     if (localStorage.getItem('adminProducts')) {
       appProducts = JSON.parse(localStorage.getItem('adminProducts'));
     } else if (typeof productsData !== 'undefined') {
@@ -25,28 +29,29 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   // ==========================================
-  // 1. 輪播圖功能
+  // 1. 首頁輪播圖
   // ==========================================
-  var myCarousel = document.querySelector('#carouselExampleIndicators');
+  const myCarousel = document.querySelector('#carouselExampleIndicators');
   if (myCarousel) {
     new bootstrap.Carousel(myCarousel, { interval: 3000, ride: 'carousel' });
   }
 
   // ==========================================
-  // 2. 商品列表渲染功能
+  // 2. 商品列表渲染與篩選
   // ==========================================
   const productsContainer = document.getElementById('products-container');
+  const urlParams = new URLSearchParams(window.location.search);
+  const currentCategory = urlParams.get('category');
+  const searchQuery = urlParams.get('search');
+  const directProductId = urlParams.get('product');
 
   if (productsContainer) {
     if (appProducts.length === 0) {
-      productsContainer.innerHTML =
-        '<p class="text-white text-center">Data Error: 無商品資料</p>';
+      productsContainer.innerHTML = loadedFromServer
+        ? '<p class="text-white text-center py-5">目前尚未上架任何商品</p>'
+        : '<p class="text-white text-center py-5">⚠️ 伺服器喚醒中或暫時無法連線，請稍後重新整理頁面</p>';
       return;
     }
-
-    const urlParams = new URLSearchParams(window.location.search);
-    const currentCategory = urlParams.get('category');
-    const searchQuery = urlParams.get('search');
 
     let filteredProducts = appProducts;
     let categoryTitle = '全部商品 ALL PRODUCTS';
@@ -62,25 +67,26 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (searchQuery) {
       const lowerKeyword = searchQuery.toLowerCase();
       filteredProducts = appProducts.filter((p) =>
-        p.name.toLowerCase().includes(lowerKeyword),
+        (p.name || '').toLowerCase().includes(lowerKeyword),
       );
-      categoryTitle = `搜尋結果 SEARCH RESULTS`;
+      categoryTitle = '搜尋結果 SEARCH RESULTS';
     } else if (currentCategory && currentCategory !== 'all') {
       filteredProducts = appProducts.filter(
         (p) => p.category === currentCategory,
       );
-      if (categoryMap[currentCategory])
+      if (categoryMap[currentCategory]) {
         categoryTitle = categoryMap[currentCategory];
+      }
     }
 
     const pageTitleElement = document.querySelector('.section-title');
     if (pageTitleElement) {
       if (searchQuery) {
-        pageTitleElement.innerHTML = `搜尋結果 <span class="highlight">"${searchQuery}"</span>`;
+        pageTitleElement.innerHTML = `搜尋結果 <span class="highlight">"${esc(searchQuery)}"</span>`;
       } else {
         const parts = categoryTitle.split(' ');
         if (parts.length >= 2) {
-          pageTitleElement.innerHTML = `${parts[0]} <span class="highlight">${parts.slice(1).join(' ')}</span>`;
+          pageTitleElement.innerHTML = `${esc(parts[0])} <span class="highlight">${esc(parts.slice(1).join(' '))}</span>`;
         } else {
           pageTitleElement.innerText = categoryTitle;
         }
@@ -98,7 +104,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
       if (currentItems.length === 0) {
         const emptyMessage = searchQuery
-          ? `找不到包含「${searchQuery}」的商品`
+          ? `找不到包含「${esc(searchQuery)}」的商品`
           : '此分類目前沒有庫存';
         productsContainer.innerHTML = `
                     <div class="col-12 text-center" style="padding: 50px;">
@@ -115,38 +121,39 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
 
       currentItems.forEach((product) => {
+        const safeName = esc(product.name);
+        const safeImg = esc(imgSafe(product.image, true));
         let stockHTML = '';
         let btnState = '';
         let btnText = '加入購物車';
         let btnClass = 'btn-primary';
 
-        if (product.stock === 0) {
-          stockHTML = `<span class="stock-badge out-of-stock">庫存不足 OUT OF STOCK</span>`;
+        if (product.stock <= 0) {
+          stockHTML = '<span class="stock-badge out-of-stock">庫存不足 OUT OF STOCK</span>';
           btnState = 'disabled';
           btnText = '補貨中...';
           btnClass = 'btn-secondary';
         } else if (product.stock <= 5) {
-          stockHTML = `<span class="stock-badge low-stock">剩餘庫存: ${product.stock} (稀有!)</span>`;
+          stockHTML = `<span class="stock-badge low-stock">剩餘庫存: ${Number(product.stock)} (稀有!)</span>`;
         } else {
-          stockHTML = `<span class="stock-badge normal-stock">庫存充足: ${product.stock}</span>`;
+          stockHTML = `<span class="stock-badge normal-stock">庫存充足: ${Number(product.stock)}</span>`;
         }
 
         const productHTML = `
                     <div class="col-12 col-md-6 col-lg-3">
                         <div class="tech-card h-100 d-flex flex-column">
                             <div class="card-img-wrapper">
-                                <img src="${product.image}" class="card-img-top" alt="${product.name}" onerror="this.src='../assets/images/logo.png'">
+                                <img src="${safeImg}" class="card-img-top" alt="${safeName}" onerror="this.src='../assets/images/logo.png'">
                                 <div class="img-overlay"></div>
                             </div>
                             <div class="card-body-tech d-flex flex-column flex-grow-1">
-                                <h5 class="card-title mb-1" style="color: #fff; font-weight: 600;">${product.name}</h5>
-                                <div class="price-tag mb-2" style="color: var(--accent);">NT$${product.price}</div>
+                                <h5 class="card-title mb-1" style="color: #fff; font-weight: 600;">${safeName}</h5>
+                                <div class="price-tag mb-2" style="color: var(--accent);">NT$${Number(product.price)}</div>
                                 <div class="mb-3">${stockHTML}</div>
                                 <div class="mt-auto d-grid gap-2">
-                                    <button class="btn btn-outline-light btn-sm view-details-btn" data-id="${product.id}" style="border-radius: 50px;">查看詳情</button>
+                                    <button class="btn btn-outline-light btn-sm view-details-btn" data-id="${Number(product.id)}" style="border-radius: 50px;">查看詳情</button>
                                     <button class="btn ${btnClass} btn-sm add-to-cart" ${btnState}
-                                        data-id="${product.id}" data-name="${product.name}"
-                                        data-price="${product.price}" data-image="${product.image}" data-stock="${product.stock}"
+                                        data-id="${Number(product.id)}"
                                         style="border-radius: 50px; border:none;">${btnText}</button>
                                 </div>
                             </div>
@@ -191,7 +198,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   // ==========================================
-  // 3. 購物車互動功能
+  // 3. 購物車互動 (允許免登入先加入購物車，降低流失)
   // ==========================================
   const cartModalEl = document.getElementById('cartModal');
   if (cartModalEl) {
@@ -199,39 +206,27 @@ document.addEventListener('DOMContentLoaded', async () => {
     let currentProduct = {};
 
     document.addEventListener('click', function (e) {
-      if (e.target && e.target.classList.contains('add-to-cart')) {
-        const isUserLoggedIn = localStorage.getItem('isLoggedIn') === 'true';
-        if (!isUserLoggedIn) {
-          const confirmLogin = confirm(
-            '⚠️ 存取被拒：請先登入系統才能加入購物車。\n\n是否立即前往登入頁面？',
-          );
-          if (confirmLogin) {
-            const isInnerPage = window.location.pathname.includes('/pages/');
-            window.location.href = isInnerPage
-              ? 'login.html'
-              : 'pages/login.html';
-          }
-          return;
-        }
+      const btn = e.target.closest('.add-to-cart');
+      if (!btn || btn.disabled) return;
 
-        const btn = e.target;
-        currentProduct = {
-          id: btn.getAttribute('data-id'),
-          name: btn.getAttribute('data-name'),
-          price: parseInt(btn.getAttribute('data-price')),
-          image: btn.getAttribute('data-image'),
-          stock: parseInt(btn.getAttribute('data-stock')),
-        };
+      const prodId = btn.getAttribute('data-id');
+      const found = appProducts.find((p) => String(p.id) === String(prodId));
+      if (!found) return;
 
-        document.getElementById('modal-product-name').textContent =
-          currentProduct.name;
-        document.getElementById('modal-product-price').textContent =
-          `NT$${currentProduct.price}`;
-        document.getElementById('modal-product-img').src = currentProduct.image;
-        document.getElementById('modal-quantity').value = 1;
+      currentProduct = {
+        id: String(found.id),
+        name: found.name,
+        price: Number(found.price),
+        image: imgSafe(found.image, true),
+        stock: Number(found.stock),
+      };
 
-        cartModal.show();
-      }
+      document.getElementById('modal-product-name').textContent = currentProduct.name;
+      document.getElementById('modal-product-price').textContent = `NT$${currentProduct.price}`;
+      document.getElementById('modal-product-img').src = currentProduct.image;
+      document.getElementById('modal-quantity').value = 1;
+
+      cartModal.show();
     });
 
     const btnMinus = document.getElementById('btn-minus');
@@ -240,25 +235,24 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     if (btnMinus && btnPlus && inputQty) {
       btnPlus.onclick = () => {
-        if (parseInt(inputQty.value) < currentProduct.stock) {
-          inputQty.value = parseInt(inputQty.value) + 1;
+        if (parseInt(inputQty.value, 10) < currentProduct.stock) {
+          inputQty.value = parseInt(inputQty.value, 10) + 1;
         } else {
           alert(`⚠️ 庫存不足：此商品目前僅剩 ${currentProduct.stock} 個！`);
         }
       };
 
       btnMinus.onclick = () => {
-        if (parseInt(inputQty.value) > 1) {
-          inputQty.value = parseInt(inputQty.value) - 1;
+        if (parseInt(inputQty.value, 10) > 1) {
+          inputQty.value = parseInt(inputQty.value, 10) - 1;
         }
       };
 
       inputQty.onchange = () => {
-        let currentVal = parseInt(inputQty.value);
+        const currentVal = parseInt(inputQty.value, 10);
         if (isNaN(currentVal) || currentVal < 1) {
           inputQty.value = 1;
-        }
-        if (currentVal > currentProduct.stock) {
+        } else if (currentVal > currentProduct.stock) {
           alert(
             `⚠️ 庫存警報：您輸入的數量 (${currentVal}) 已超出目前庫存上限！系統將自動調整為最大可購買數量：${currentProduct.stock} 個。`,
           );
@@ -270,16 +264,16 @@ document.addEventListener('DOMContentLoaded', async () => {
     const confirmBtn = document.getElementById('confirm-add-cart');
     if (confirmBtn) {
       confirmBtn.onclick = () => {
-        const quantity = parseInt(
-          document.getElementById('modal-quantity').value,
-        );
+        const quantity = parseInt(document.getElementById('modal-quantity').value, 10);
+        if (isNaN(quantity) || quantity < 1) return;
+
         let cart = JSON.parse(localStorage.getItem('techCart')) || [];
         const existingItemIndex = cart.findIndex(
-          (item) => item.id === currentProduct.id,
+          (item) => String(item.id) === String(currentProduct.id),
         );
 
         if (existingItemIndex > -1) {
-          let newQty = cart[existingItemIndex].quantity + quantity;
+          const newQty = cart[existingItemIndex].quantity + quantity;
           if (newQty > currentProduct.stock) {
             alert(
               `⚠️ 商品庫存不足！您的購物車內已有 ${cart[existingItemIndex].quantity} 個，加上本次數量會超過庫存上限 (${currentProduct.stock})。`,
@@ -292,9 +286,10 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
 
         localStorage.setItem('techCart', JSON.stringify(cart));
+        if (window.updateCartBadge) window.updateCartBadge();
         cartModal.hide();
 
-        setTimeout(() => showToast(currentProduct.name, quantity), 300);
+        setTimeout(() => showToast(currentProduct.name, quantity), 250);
       };
     }
   }
@@ -310,7 +305,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   // ==========================================
-  // 9. 購物車頁面渲染邏輯
+  // 4. 購物車頁面渲染邏輯
   // ==========================================
   const cartItemsContainer = document.getElementById('cart_items');
   const totalPriceElement = document.getElementById('total_price');
@@ -333,13 +328,15 @@ document.addEventListener('DOMContentLoaded', async () => {
                         </td>
                     </tr>
                 `;
-        totalPriceElement.innerText = `NT$0`;
+        totalPriceElement.innerText = 'NT$0';
         return;
       }
 
       cart.forEach((item, index) => {
-        const subtotal = item.price * item.quantity;
+        const subtotal = Number(item.price) * Number(item.quantity);
         total += subtotal;
+        const safeName = esc(item.name);
+        const safeImg = esc(imgSafe(item.image, true));
 
         const tr = document.createElement('tr');
         tr.className = 'cart-item-row';
@@ -347,13 +344,13 @@ document.addEventListener('DOMContentLoaded', async () => {
                     <td>
                         <div class="d-flex align-items-center gap-3">
                             <div class="cart-img-box">
-                                <img src="${item.image}" alt="${item.name}" onerror="this.src='../assets/images/logo.png'">
+                                <img src="${safeImg}" alt="${safeName}" onerror="this.src='../assets/images/logo.png'">
                             </div>
-                            <span class="fw-bold text-white">${item.name}</span>
+                            <span class="fw-bold text-white">${safeName}</span>
                         </div>
                     </td>
-                    <td class="tech-text">NT$${item.price}</td>
-                    <td class="tech-text">${item.quantity}</td>
+                    <td class="tech-text">NT$${Number(item.price)}</td>
+                    <td class="tech-text">${Number(item.quantity)}</td>
                     <td class="tech-text highlight-text">NT$${subtotal}</td>
                     <td>
                         <div class="d-flex gap-2">
@@ -383,102 +380,141 @@ document.addEventListener('DOMContentLoaded', async () => {
     function updateCartQuantity(index, change) {
       let cart = JSON.parse(localStorage.getItem('techCart')) || [];
       if (cart[index]) {
-        let newQty = cart[index].quantity + change;
+        const newQty = cart[index].quantity + change;
         if (change > 0 && newQty > cart[index].stock) {
           alert(`⚠️ 資源不足：此商品的庫存上限為 ${cart[index].stock} 個！`);
           return;
         }
         cart[index].quantity = newQty;
         if (cart[index].quantity <= 0) {
-          if (confirm('⚠ 數量已為 0，是否將此商品從購物車移除？')) {
+          if (confirm('⚠️ 數量已為 0，是否將此商品從購物車移除？')) {
             cart.splice(index, 1);
           } else {
             cart[index].quantity = 1;
           }
         }
         localStorage.setItem('techCart', JSON.stringify(cart));
+        if (window.updateCartBadge) window.updateCartBadge();
         renderCart();
       }
     }
+
+    const checkoutBtn = document.getElementById('proceed-checkout-btn');
+    if (checkoutBtn) {
+      checkoutBtn.addEventListener('click', function (e) {
+        const cart = JSON.parse(localStorage.getItem('techCart')) || [];
+        if (cart.length === 0) {
+          e.preventDefault();
+          alert('您的購物車是空的，請先挑選商品！');
+          return;
+        }
+        const hasToken =
+          localStorage.getItem('isLoggedIn') === 'true' &&
+          Boolean(localStorage.getItem('authToken'));
+        if (!hasToken) {
+          e.preventDefault();
+          if (confirm('🔑 結帳前請先登入會員，以便追蹤您的訂單與 7-11 寄送資訊。\n\n是否立即前往登入？')) {
+            window.location.href = 'login.html?next=checkout';
+          }
+        }
+      });
+    }
+
     renderCart();
   }
 
   // ==========================================
-  // 10. 查看商品詳情 (Gallery Modal)
+  // 5. 商品詳情 Modal (支援 ?product=id 直接分享連結)
   // ==========================================
+  function openProductDetailById(productId) {
+    const product = appProducts.find((p) => String(p.id) === String(productId));
+    const detailModalEl = document.getElementById('productDetailModal');
+    if (!product || !detailModalEl) return;
+
+    document.getElementById('detail-modal-title').textContent = product.name;
+    document.getElementById('detail-modal-price').textContent = `NT$${Number(product.price)}`;
+
+    const stockBadge = document.getElementById('detail-modal-stock');
+    if (stockBadge) {
+      stockBadge.textContent = product.stock > 0 ? `庫存剩餘：${product.stock} 件` : '目前缺貨補貨中';
+      stockBadge.className = product.stock > 0 ? 'badge bg-info text-dark' : 'badge bg-secondary';
+    }
+
+    const descEl = document.getElementById('detail-modal-description');
+    if (descEl) {
+      descEl.textContent = product.description || '暫無額外商品說明。';
+    }
+
+    const copyBtn = document.getElementById('copy-product-link-btn');
+    if (copyBtn) {
+      copyBtn.onclick = async () => {
+        const shareUrl = `${window.location.origin}${window.location.pathname}?product=${product.id}`;
+        try {
+          await navigator.clipboard.writeText(shareUrl);
+          copyBtn.textContent = '✅ 已複製連結';
+          setTimeout(() => {
+            copyBtn.textContent = '🔗 複製分享連結';
+          }, 2000);
+        } catch (_) {
+          prompt('請複製下方商品連結：', shareUrl);
+        }
+      };
+    }
+
+    let images = [imgSafe(product.image, true)];
+    if (Array.isArray(product.gallery) && product.gallery.length > 0) {
+      images = images.concat(product.gallery.map((g) => imgSafe(g, true)));
+    }
+
+    const carouselContainer = document.getElementById('carousel-inner-container');
+    carouselContainer.innerHTML = '';
+
+    images.forEach((imgSrc, index) => {
+      const activeClass = index === 0 ? 'active' : '';
+      carouselContainer.innerHTML += `
+                <div class="carousel-item ${activeClass}">
+                    <div style="background: #000; display:flex; justify-content:center; align-items:center; height: 400px; border-radius: 8px; overflow: hidden;">
+                        <img src="${esc(imgSrc)}" style="max-height: 100%; max-width: 100%; object-fit: contain;" alt="${esc(product.name)}" onerror="this.src='../assets/images/logo.png'">
+                    </div>
+                </div>
+            `;
+    });
+
+    const prevBtn = document.querySelector('#productGalleryCarousel .carousel-control-prev');
+    const nextBtn = document.querySelector('#productGalleryCarousel .carousel-control-next');
+    if (prevBtn && nextBtn) {
+      const displayStyle = images.length > 1 ? 'flex' : 'none';
+      prevBtn.style.display = displayStyle;
+      nextBtn.style.display = displayStyle;
+    }
+
+    const detailAddCartBtn = document.getElementById('detail-modal-add-cart');
+    detailAddCartBtn.className = `btn ${product.stock === 0 ? 'btn-secondary' : 'btn-primary'} px-4 add-to-cart`;
+    detailAddCartBtn.disabled = product.stock === 0;
+    detailAddCartBtn.textContent = product.stock === 0 ? '補貨中...' : '加入購物車';
+    detailAddCartBtn.setAttribute('data-id', product.id);
+
+    detailAddCartBtn.onclick = function () {
+      const detailModal = bootstrap.Modal.getInstance(detailModalEl);
+      if (detailModal) detailModal.hide();
+    };
+
+    new bootstrap.Modal(detailModalEl).show();
+  }
+
   document.addEventListener('click', function (e) {
-    if (e.target && e.target.classList.contains('view-details-btn')) {
-      const productId = e.target.getAttribute('data-id');
-      const product = appProducts.find((p) => p.id.toString() === productId);
-
-      if (product) {
-        document.getElementById('detail-modal-title').textContent =
-          product.name;
-        document.getElementById('detail-modal-price').textContent =
-          `NT$${product.price}`;
-
-        let images = [product.image];
-        if (product.gallery && product.gallery.length > 0) {
-          images = images.concat(product.gallery);
-        }
-
-        const carouselContainer = document.getElementById(
-          'carousel-inner-container',
-        );
-        carouselContainer.innerHTML = '';
-
-        images.forEach((imgSrc, index) => {
-          const activeClass = index === 0 ? 'active' : '';
-          carouselContainer.innerHTML += `
-                        <div class="carousel-item ${activeClass}">
-                            <div style="background: #000; display:flex; justify-content:center; align-items:center; height: 400px; border-radius: 8px; overflow: hidden;">
-                                <img src="${imgSrc}" style="max-height: 100%; max-width: 100%; object-fit: contain;" alt="${product.name}" onerror="this.src='../assets/images/logo.png'">
-                            </div>
-                        </div>
-                    `;
-        });
-
-        const prevBtn = document.querySelector('.carousel-control-prev');
-        const nextBtn = document.querySelector('.carousel-control-next');
-        if (images.length > 1) {
-          prevBtn.style.display = 'flex';
-          nextBtn.style.display = 'flex';
-        } else {
-          prevBtn.style.display = 'none';
-          nextBtn.style.display = 'none';
-        }
-
-        const detailAddCartBtn = document.getElementById(
-          'detail-modal-add-cart',
-        );
-        detailAddCartBtn.className = `btn ${product.stock === 0 ? 'btn-secondary' : 'btn-primary'} px-4 add-to-cart`;
-        detailAddCartBtn.disabled = product.stock === 0;
-        detailAddCartBtn.textContent =
-          product.stock === 0 ? '補貨中...' : '加入購物車';
-
-        detailAddCartBtn.setAttribute('data-id', product.id);
-        detailAddCartBtn.setAttribute('data-name', product.name);
-        detailAddCartBtn.setAttribute('data-price', product.price);
-        detailAddCartBtn.setAttribute('data-image', product.image);
-        detailAddCartBtn.setAttribute('data-stock', product.stock);
-
-        detailAddCartBtn.onclick = function () {
-          const detailModal = bootstrap.Modal.getInstance(
-            document.getElementById('productDetailModal'),
-          );
-          if (detailModal) detailModal.hide();
-        };
-
-        const modal = new bootstrap.Modal(
-          document.getElementById('productDetailModal'),
-        );
-        modal.show();
-      }
+    const btn = e.target.closest('.view-details-btn');
+    if (btn) {
+      openProductDetailById(btn.getAttribute('data-id'));
     }
   });
 
+  if (directProductId && productsContainer) {
+    openProductDetailById(directProductId);
+  }
+
   // ==========================================
-  // 11. 首頁動態儀表板
+  // 6. 首頁動態儀表板
   // ==========================================
   const newArrivalsList = document.getElementById('new-arrivals-list');
   const highStockList = document.getElementById('high-stock-list');
@@ -490,19 +526,12 @@ document.addEventListener('DOMContentLoaded', async () => {
     rareItemsList &&
     appProducts.length > 0
   ) {
-    const isInnerPage = window.location.pathname.includes('/pages/');
     const linkPrefix = isInnerPage ? 'products.html' : 'pages/products.html';
 
     function createMiniCard(product, extraInfo, isAlert = false) {
-      const isBase64 = product.image.startsWith('data:image');
-      let safeImgSrc = product.image;
-      if (!isBase64) {
-        safeImgSrc = isInnerPage
-          ? product.image
-          : product.image.replace('../', './');
-      }
-
-      const targetLink = `${linkPrefix}?search=${encodeURIComponent(product.name)}`;
+      const safeImgSrc = esc(imgSafe(product.image, isInnerPage));
+      const fallbackImg = isInnerPage ? '../assets/images/logo.png' : './assets/images/logo.png';
+      const targetLink = `${linkPrefix}?product=${encodeURIComponent(product.id)}`;
       const themeColor = isAlert ? '#ef4444' : 'var(--accent)';
       const hoverBg = isAlert
         ? 'rgba(239, 68, 68, 0.1)'
@@ -511,19 +540,19 @@ document.addEventListener('DOMContentLoaded', async () => {
       return `
                 <div class="d-flex align-items-center p-2 rounded mini-dashboard-card" 
                      style="background: rgba(255,255,255,0.03); border: 1px solid transparent; cursor: pointer; transition: all 0.3s;"
-                     onclick="window.location.href='${targetLink}'"
+                     onclick="window.location.href='${esc(targetLink)}'"
                      onmouseover="this.style.background='${hoverBg}'; this.style.borderColor='${themeColor}';"
                      onmouseout="this.style.background='rgba(255,255,255,0.03)'; this.style.borderColor='transparent';">
                     
-                    <img src="${safeImgSrc}" style="width: 48px; height: 48px; object-fit: cover; border-radius: 6px; margin-right: 15px; border: 1px solid rgba(255,255,255,0.1);" onerror="this.src='${isInnerPage ? '../assets/images/logo.png' : './assets/images/logo.png'}'">
+                    <img src="${safeImgSrc}" style="width: 48px; height: 48px; object-fit: cover; border-radius: 6px; margin-right: 15px; border: 1px solid rgba(255,255,255,0.1);" onerror="this.src='${fallbackImg}'">
                     
                     <div class="flex-grow-1">
-                        <h6 class="mb-1 text-white" style="font-size: 0.95rem; font-weight: 600;">${product.name}</h6>
-                        <small style="color: ${themeColor}; font-size: 0.8rem;">${extraInfo}</small>
+                        <h6 class="mb-1 text-white" style="font-size: 0.95rem; font-weight: 600;">${esc(product.name)}</h6>
+                        <small style="color: ${themeColor}; font-size: 0.8rem;">${esc(extraInfo)}</small>
                     </div>
                     
                     <div style="font-weight: bold; font-family: var(--font-title); color: #f8fafc;">
-                        NT$${product.price}
+                        NT$${Number(product.price)}
                     </div>
                 </div>
             `;
@@ -541,13 +570,11 @@ document.addEventListener('DOMContentLoaded', async () => {
       .map((p) => createMiniCard(p, `補給充足: ${p.stock} 件`))
       .join('');
 
-    // 🔥 修正：加入嚴格條件，庫存必須大於 0 且「小於等於 5」才算告急
     const rareProducts = [...appProducts]
       .filter((p) => p.stock > 0 && p.stock <= 5)
       .sort((a, b) => a.stock - b.stock)
       .slice(0, 3);
 
-    // 如果有低庫存商品才渲染，沒有的話就顯示安全提示
     if (rareProducts.length > 0) {
       rareItemsList.innerHTML = rareProducts
         .map((p) => createMiniCard(p, `⚠ 存量告急：僅剩 ${p.stock} 件！`, true))
@@ -563,63 +590,35 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   // ==========================================
-  // 14. 結帳頁面邏輯 (無縫跳轉終極版)
+  // 7. 結帳頁面邏輯
   // ==========================================
   const checkoutForm = document.getElementById('checkout-form');
   if (checkoutForm) {
-    const isUserLoggedIn = localStorage.getItem('isLoggedIn') === 'true';
-    let cart = JSON.parse(localStorage.getItem('techCart')) || [];
+    const isUserLoggedIn =
+      localStorage.getItem('isLoggedIn') === 'true' &&
+      Boolean(localStorage.getItem('authToken'));
+    const cart = JSON.parse(localStorage.getItem('techCart')) || [];
 
-    // 如果沒登入，默默導回登入頁
     if (!isUserLoggedIn) {
-      window.location.replace('login.html');
+      window.location.replace('login.html?next=checkout');
       return;
     }
 
-    // 🔥 修正：如果購物車是空的，默默導回商品頁就好，不要彈出 alert 干擾跳轉！
     if (cart.length === 0) {
       window.location.replace('products.html');
       return;
     }
 
     const currentUsername = localStorage.getItem('username');
+    document.getElementById('checkout-name').value =
+      localStorage.getItem('name') || currentUsername || '';
+    document.getElementById('checkout-phone').value =
+      localStorage.getItem('userPhone') || '';
+    document.getElementById('checkout-email').value =
+      localStorage.getItem('userEmail') || '';
+    document.getElementById('checkout-store').value =
+      localStorage.getItem('userStore') || '';
 
-    // 🌟 自動帶入個人資料
-    if (currentUsername === 'admin') {
-      document.getElementById('checkout-name').value = '最高管理員 ADMIN';
-      document.getElementById('checkout-phone').value = '0900-000-000';
-      document.getElementById('checkout-email').value = 'admin@kcg.com';
-
-      const storeInput = document.getElementById('checkout-store');
-      if (storeInput) storeInput.value = 'KCG 總部直屬門市';
-    } else {
-      document.getElementById('checkout-name').value =
-        localStorage.getItem('name') || currentUsername || '';
-      document.getElementById('checkout-phone').value =
-        localStorage.getItem('userPhone') || '';
-      document.getElementById('checkout-email').value =
-        localStorage.getItem('userEmail') || '';
-
-      const savedStore = localStorage.getItem('userStore') || '';
-      const storeInput = document.getElementById('checkout-store');
-
-      if (storeInput) {
-        if (storeInput.tagName === 'SELECT') {
-          let storeExists = false;
-          for (let i = 0; i < storeInput.options.length; i++) {
-            if (storeInput.options[i].value === savedStore) {
-              storeExists = true;
-              break;
-            }
-          }
-          if (storeExists) storeInput.value = savedStore;
-        } else {
-          storeInput.value = savedStore;
-        }
-      }
-    }
-
-    // --- 渲染購物車清單 ---
     const checkoutItemsContainer = document.getElementById('checkout-items');
     const checkoutTotalElement = document.getElementById('checkout-total');
     let total = 0;
@@ -627,14 +626,14 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (checkoutItemsContainer) {
       checkoutItemsContainer.innerHTML = '';
       cart.forEach((item) => {
-        const subtotal = item.price * item.quantity;
+        const subtotal = Number(item.price) * Number(item.quantity);
         total += subtotal;
         checkoutItemsContainer.innerHTML += `
                     <div class="d-flex align-items-center mb-3 pb-3" style="border-bottom: 1px solid rgba(255,255,255,0.05);">
-                        <img src="${item.image}" style="width: 60px; height: 60px; object-fit: cover; border-radius: 8px; border: 1px solid rgba(6, 182, 212, 0.3); margin-right: 15px;" onerror="this.src='../assets/images/logo.png'">
+                        <img src="${esc(imgSafe(item.image, true))}" style="width: 60px; height: 60px; object-fit: cover; border-radius: 8px; border: 1px solid rgba(6, 182, 212, 0.3); margin-right: 15px;" onerror="this.src='../assets/images/logo.png'">
                         <div class="flex-grow-1">
-                            <h6 style="color: #fff; margin: 0 0 5px 0; font-size: 0.95rem;">${item.name}</h6>
-                            <small style="color: #94a3b8; font-family: var(--font-title);">NT$${item.price} x ${item.quantity}</small>
+                            <h6 style="color: #fff; margin: 0 0 5px 0; font-size: 0.95rem;">${esc(item.name)}</h6>
+                            <small style="color: #94a3b8; font-family: var(--font-title);">NT$${Number(item.price)} x ${Number(item.quantity)}</small>
                         </div>
                         <div style="color: var(--accent); font-weight: bold; font-family: var(--font-title);">NT$${subtotal}</div>
                     </div>
@@ -646,74 +645,76 @@ document.addEventListener('DOMContentLoaded', async () => {
       checkoutTotalElement.innerText = `NT$${total}`;
     }
 
-    // --- 真實結帳 API 連線邏輯 ---
-    // 🔥 修正：使用 onsubmit 徹底覆蓋舊事件，並回傳 false 阻擋任何預設重整
     checkoutForm.onsubmit = async function (e) {
       e.preventDefault();
       e.stopPropagation();
 
       const confirmOrder = confirm(
-        `🛒 最終確認\n\n您即將送出這筆訂單，總金額為：NT$${total}\n確定要結帳嗎？`,
+        `🛒 最終確認\n\n您即將送出這筆訂單，預估金額為：NT$${total}\n確定要結帳嗎？`,
       );
       if (!confirmOrder) return false;
 
       const orderItems = cart.map((item) => ({
-        id: parseInt(item.id),
-        name: item.name,
-        price: parseInt(item.price),
-        quantity: parseInt(item.quantity),
+        id: parseInt(item.id, 10),
+        quantity: parseInt(item.quantity, 10),
       }));
 
+      const paymentMethod = document.getElementById('checkout-payment').value;
+      const orderNote = document.getElementById('checkout-note')?.value.trim() || '';
+
       const orderData = {
-        username: currentUsername,
         shipping_name: document.getElementById('checkout-name').value.trim(),
         shipping_phone: document.getElementById('checkout-phone').value.trim(),
-        shipping_store: document.getElementById('checkout-store').value,
-        total_amount: total,
+        shipping_store: document.getElementById('checkout-store').value.trim(),
+        payment_method: paymentMethod,
+        note: orderNote,
         items: orderItems,
       };
 
       const submitBtn = checkoutForm.querySelector('button[type="submit"]');
       const originalText = submitBtn.innerText;
       submitBtn.disabled = true;
-      submitBtn.innerText = '⏳ 訂單傳輸與扣除庫存中...';
+      submitBtn.innerText = '⏳ 訂單傳輸與核對庫存中...';
 
       try {
-        const response = await fetch(
-          'https://kcg-api.onrender.com/api/orders',
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(orderData),
-          },
-        );
+        const response = await window.authFetch('/api/orders', {
+          method: 'POST',
+          body: JSON.stringify(orderData),
+        });
 
         const result = await response.json();
 
         if (response.ok && result.status === 'success') {
-          // 1. 顯示成功訊息
+          const extraNote =
+            paymentMethod === 'bank_transfer'
+              ? '\n\n💳 匯款提醒：請將訂單編號記下，匯款後可透過聯絡我們告知帳號後五碼對帳。'
+              : '\n\n📦 我們將安排 7-11 取貨付款出貨。';
+
           alert(
-            `🎉 訂單發送成功！\n\n📄 訂單編號：${result.order_number}\n💰 總金額：NT$${total}\n\n系統已自動為您扣除庫存，商品將盡速配送至您的取貨門市！`,
+            `🎉 訂單發送成功！\n\n📄 訂單編號：${result.order_number}\n💰 確認總金額：NT$${result.total_amount}${extraNote}`,
           );
 
-          // 2. 清空購物車
           localStorage.removeItem('techCart');
-
-          // 3. 🔥 直接強制導向首頁，不留歷史紀錄
-          window.location.replace('../index.html');
+          if (window.updateCartBadge) window.updateCartBadge();
+          window.location.replace('orders.html');
         } else {
+          if (response.status === 401) {
+            alert('⚠️ 登入憑證已過期，請重新登入後再結帳。');
+            window.location.replace('login.html?next=checkout');
+            return false;
+          }
           alert('⛔ 結帳失敗：' + (result.detail || '伺服器發生錯誤'));
           submitBtn.disabled = false;
           submitBtn.innerText = originalText;
         }
       } catch (error) {
         console.error('API 錯誤:', error);
-        alert('⚠️ 無法連線至伺服器，請確認您的 Python 伺服器正在運行中。');
+        alert('⚠️ 無法連線至伺服器，免費方案可能正在喚醒中，請稍後再試。');
         submitBtn.disabled = false;
         submitBtn.innerText = originalText;
       }
 
-      return false; // 徹底阻擋表單重整
+      return false;
     };
   }
 });
