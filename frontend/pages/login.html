@@ -7,9 +7,9 @@
     <title>KCG君王卡牌研究室 - 會員登入</title>
 
     <link rel="icon" href="../assets/images/logo.ico" type="image/x-icon">
-    <link rel="stylesheet" href="../css/main.css">
 
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0-alpha1/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="../css/main.css">
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0-alpha1/dist/js/bootstrap.bundle.min.js"></script>
 </head>
 
@@ -19,13 +19,13 @@
             <div class="login-card">
                 <div class="login-header">
                     <h4>SYSTEM ACCESS</h4>
-                    <p>會員身份驗證</p>
+                    <p id="login-title">會員與賣家登入</p>
                 </div>
                 <div class="login-body">
                     <form id="login-form">
                         <div class="mb-4 input-group-tech">
                             <label for="username" class="form-label">帳號</label>
-                            <input type="text" id="username" class="form-control" placeholder="輸入您的帳號">
+                            <input type="text" id="username" class="form-control" autocomplete="username" required placeholder="輸入您的帳號">
                         </div>
                         <div class="mb-4 input-group-tech">
                             <div class="d-flex justify-content-between align-items-end mb-2">
@@ -36,7 +36,7 @@
                                     onmouseout="this.style.color='var(--accent)';">忘記密碼？</a>
                             </div>
                             <div class="input-group">
-                                <input type="password" id="password" class="form-control" placeholder="輸入您的密碼">
+                                <input type="password" id="password" class="form-control" autocomplete="current-password" required placeholder="輸入您的密碼">
                                 <button class="btn btn-outline-secondary" type="button" id="togglePassword">👁️</button>
                             </div>
                         </div>
@@ -44,7 +44,7 @@
                             <label for="captcha-input" class="form-label">驗證碼</label>
                             <div class="captcha-wrapper">
                                 <input type="text" id="captcha-input" class="form-control" placeholder="輸入右側代碼"
-                                    maxlength="4">
+                                    maxlength="4" inputmode="numeric" required>
                                 <div class="captcha-display" id="captcha-code">Loading...</div>
                                 <button type="button" class="btn btn-icon" id="refresh-captcha" title="刷新代碼">🔄</button>
                             </div>
@@ -80,15 +80,15 @@
                             <div class="input-group">
                                 <input type="email" class="form-control" id="forgot-email" required
                                     placeholder="agent@kcg.com">
-                                <button type="button" class="btn btn-primary px-3" id="send-code-btn"
-                                    style="background: var(--accent); border: none; font-weight: bold; color: #000;">發送驗證碼</button>
+                                <button type="button" class="btn code-action" id="send-code-btn">寄送驗證碼</button>
                             </div>
+                            <small id="forgot-code-status" class="code-status" role="status"></small>
                         </div>
 
                         <div class="mb-3 input-group-tech">
                             <label>郵件驗證碼 (Verification Code)</label>
                             <input type="text" class="form-control" id="forgot-code" placeholder="請先點擊上方發送驗證碼" required
-                                disabled>
+                                inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" disabled>
                         </div>
 
                         <hr style="border-color: rgba(255,255,255,0.2); margin: 25px 0;">

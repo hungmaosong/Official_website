@@ -53,8 +53,60 @@ document.addEventListener('DOMContentLoaded', () => {
   // ==========================================
   const registerForm = document.getElementById('register-form');
   if (registerForm) {
+    const email = document.getElementById('reg-email');
+    const code = document.getElementById('reg-code');
+    const send = document.getElementById('reg-send-code');
+    const status = document.getElementById('reg-code-status');
+    const retry = document.getElementById('reg-retry');
+    const submit = registerForm.querySelector('button[type="submit"]');
+    async function loadVerification() {
+      retry.hidden = true;
+      status.dataset.error = 'false';
+      status.textContent = '正在確認信箱服務…';
+      try {
+        const response = await fetch(window.KCG_CONFIG.API_BASE + '/api/config/public');
+        const result = await response.json();
+        if (!response.ok || typeof result.email_verification_enabled !== 'boolean') throw new Error();
+        const required = result.email_verification_enabled;
+        if (required && !result.email_available) {
+          status.textContent = '驗證信服務尚未啟用，暫時無法註冊。既有會員仍可登入。';
+          status.dataset.error = 'true';
+          retry.hidden = false;
+          return;
+        }
+        document.getElementById('reg-verification').hidden = !required;
+        code.disabled = !required;
+        code.required = required;
+        status.textContent = required ? '請先寄送驗證碼，再輸入信中 6 位數字。' : '';
+        submit.disabled = false;
+      } catch {
+        status.textContent = '暫時無法確認信箱服務，請稍後重新連線。';
+        status.dataset.error = 'true';
+        retry.hidden = false;
+      }
+    }
+    retry.addEventListener('click', loadVerification);
+    loadVerification();
+    email.addEventListener('input', () => { code.value = ''; });
+    send.addEventListener('click', async () => {
+      if (!email.reportValidity()) return;
+      email.readOnly = true;
+      const ok = await window.requestEmailCode(send, status, () =>
+        fetch(window.KCG_CONFIG.API_BASE + '/api/send-register-code', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: email.value.trim() }),
+        }),
+      );
+      email.readOnly = false;
+      if (ok) {
+        code.value = '';
+        code.focus();
+      }
+    });
     registerForm.addEventListener('submit', async function (e) {
       e.preventDefault();
+      if (submit.disabled) return;
 
       const password = document.getElementById('reg-password').value;
       const confirmPassword = document.getElementById('reg-password-confirm').value;
@@ -69,7 +121,8 @@ document.addEventListener('DOMContentLoaded', () => {
         password: password,
         name: document.getElementById('reg-name').value.trim(),
         phone: document.getElementById('reg-phone').value.trim(),
-        email: document.getElementById('reg-email').value.trim(),
+        email: email.value.trim(),
+        email_code: code.value.trim(),
         store_711: document.getElementById('reg-store').value.trim(),
       };
 
@@ -111,6 +164,10 @@ document.addEventListener('DOMContentLoaded', () => {
   // ==========================================
   const loginForm = document.getElementById('login-form');
   if (loginForm) {
+    const nextTarget = new URLSearchParams(window.location.search).get('next');
+    if (nextTarget === 'admin') {
+      document.getElementById('login-title').textContent = '請使用賣家帳號登入商品與庫存管理';
+    }
     loginForm.addEventListener('submit', async function (e) {
       e.preventDefault();
 
@@ -152,22 +209,23 @@ document.addEventListener('DOMContentLoaded', () => {
           localStorage.setItem('userStore', userData.store_711 || '');
           localStorage.setItem('userPhone', userData.phone || '');
           localStorage.setItem('userEmail', userData.email || '');
+          localStorage.setItem('emailVerified', String(userData.email_verified === true));
 
           const displayName = userData.name || userData.username;
-          const urlParams = new URLSearchParams(window.location.search);
-          const nextTarget = urlParams.get('next');
-
-          if (userData.role === 'admin' && !nextTarget) {
-            alert(
-              `歡迎回來，指揮官 [ ${displayName} ]。\n系統已解除最高權限限制。`,
-            );
+          if (userData.role === 'admin' && nextTarget !== 'checkout') {
             window.location.href = 'admin.html';
+          } else if (nextTarget === 'admin') {
+            window.clearAuthSession(false);
+            alert('此帳號沒有後台權限，請使用賣家帳號登入。');
+            document.getElementById('password').value = '';
+            captchaInput.value = '';
+            refreshCaptcha();
           } else {
             alert(`登入成功，歡迎 [ ${displayName} ] 加入 KCG 總部。`);
             window.location.href = nextTarget === 'checkout' ? 'checkout.html' : '../index.html';
           }
         } else {
-          alert('⛔ 驗證失敗：' + (result.detail || '帳號或密碼錯誤'));
+          alert('⛔ 登入失敗：' + window.apiError(result, '帳號或密碼錯誤'));
           document.getElementById('password').value = '';
 
           if (captchaInput) {
@@ -200,66 +258,24 @@ document.addEventListener('DOMContentLoaded', () => {
     const toggleNewBtn = document.getElementById('toggleForgotNewPwd');
     const toggleConfirmBtn = document.getElementById('toggleForgotConfirmPwd');
 
-    let timer = null;
-
+    const status = document.getElementById('forgot-code-status');
     sendCodeBtn.onclick = async function () {
-      const userVal = forgotUsername.value.trim();
-      const emailVal = forgotEmail.value.trim();
-
-      if (!userVal || !emailVal) {
-        alert('⚠️ 請先輸入帳號與註冊時的電子信箱！');
-        return;
-      }
-
-      sendCodeBtn.disabled = true;
-      sendCodeBtn.textContent = '發送中...';
-
-      try {
-        const res = await fetch(`${window.KCG_CONFIG.API_BASE}/api/forgot-password`, {
+      if (!forgotUsername.reportValidity() || !forgotEmail.reportValidity()) return;
+      const ok = await window.requestEmailCode(sendCodeBtn, status, () =>
+        fetch(window.KCG_CONFIG.API_BASE + '/api/forgot-password', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ username: userVal, email: emailVal }),
-        });
-        const result = await res.json();
-
-        if (!res.ok) {
-          alert('⛔ ' + (result.detail || '無法發送驗證碼'));
-          sendCodeBtn.disabled = false;
-          sendCodeBtn.textContent = '發送驗證碼';
-          return;
-        }
-
-        if (result.dev_code) {
-          alert(`📧 【開發模式測試驗證碼】\n\n您的驗證碼為：${result.dev_code}`);
-        } else {
-          alert(`📧 ${result.message}`);
-        }
-
-        forgotCode.disabled = false;
-        newPwd.disabled = false;
-        confirmPwd.disabled = false;
-        submitBtn.disabled = false;
-        if (toggleNewBtn) toggleNewBtn.disabled = false;
-        if (toggleConfirmBtn) toggleConfirmBtn.disabled = false;
-
-        let countdown = 60;
-        sendCodeBtn.textContent = `已發送 (${countdown}s)`;
-        if (timer) clearInterval(timer);
-        timer = setInterval(() => {
-          countdown--;
-          if (countdown > 0) {
-            sendCodeBtn.textContent = `已發送 (${countdown}s)`;
-          } else {
-            clearInterval(timer);
-            sendCodeBtn.disabled = false;
-            sendCodeBtn.textContent = '重寄驗證碼';
-          }
-        }, 1000);
-      } catch (err) {
-        console.error(err);
-        alert('⚠️ 無法連線至伺服器，請稍後再試。');
-        sendCodeBtn.disabled = false;
-        sendCodeBtn.textContent = '發送驗證碼';
+          body: JSON.stringify({
+            username: forgotUsername.value.trim(),
+            email: forgotEmail.value.trim(),
+          }),
+        }),
+      );
+      if (ok) {
+        [forgotCode, newPwd, confirmPwd, submitBtn, toggleNewBtn, toggleConfirmBtn]
+          .forEach((el) => { el.disabled = false; });
+        forgotCode.value = '';
+        forgotCode.focus();
       }
     };
 
@@ -289,6 +305,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const result = await res.json();
 
         if (res.ok && result.status === 'success') {
+          window.clearAuthSession(false);
           alert('🎉 ' + result.message);
           const modal = bootstrap.Modal.getInstance(
             document.getElementById('forgotPasswordModal'),

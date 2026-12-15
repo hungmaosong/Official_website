@@ -21,9 +21,9 @@ if not RAW_DATABASE_URL:
     RAW_DATABASE_URL = "sqlite:///./kcg_database.db"
     print("⚠️ DATABASE_URL 未設定，暫時使用本地 SQLite (kcg_database.db)。")
 
-# Normalize postgres:// -> postgresql:// for SQLAlchemy 2.x compatibility
-if RAW_DATABASE_URL.startswith("postgres://"):
-    SQLALCHEMY_DATABASE_URL = RAW_DATABASE_URL.replace("postgres://", "postgresql://", 1)
+# The root requirements install psycopg 3. Keep explicit driver choices intact.
+if RAW_DATABASE_URL.startswith(("postgres://", "postgresql://")):
+    SQLALCHEMY_DATABASE_URL = "postgresql+psycopg://" + RAW_DATABASE_URL.split("://", 1)[1]
 else:
     SQLALCHEMY_DATABASE_URL = RAW_DATABASE_URL
 

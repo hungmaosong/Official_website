@@ -1,24 +1,30 @@
 """KCG 君王卡牌研究室 - FastAPI Backend Application."""
 from contextlib import asynccontextmanager
-from email.message import EmailMessage
 import os
 import re
 import secrets
-import smtplib
 import time
 from typing import Dict, List, Optional
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Response
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import inspect, text
+from sqlalchemy import func, inspect, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from config.database import Base, SessionLocal, engine, get_db
+from models.email_verification import EmailVerification
 from models.order import Order, OrderItem
 from models.password_reset import PasswordReset
 from models.product import Product
 from models.user import User
+from utils.mailer import (
+    is_email_configured,
+    notify_discord_safe,
+    send_email,
+    send_email_safe,
+)
 from utils.security import (
     create_access_token,
     get_current_user,
@@ -75,6 +81,16 @@ def ensure_schema_columns() -> None:
         "products": {
             "description": "TEXT DEFAULT ''",
         },
+        "users": {
+            "email_verified": "BOOLEAN NOT NULL DEFAULT FALSE",
+            "session_version": "INTEGER NOT NULL DEFAULT 0",
+        },
+        "email_verifications": {
+            "attempts": "INTEGER NOT NULL DEFAULT 0",
+        },
+        "password_resets": {
+            "attempts": "INTEGER NOT NULL DEFAULT 0",
+        },
         "orders": {
             "payment_method": "VARCHAR DEFAULT '711_cash'",
             "payment_status": "VARCHAR DEFAULT '待付款'",
@@ -92,6 +108,14 @@ def ensure_schema_columns() -> None:
                     conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {col_name} {col_def}"))
 
 
+def _change_password(db: Session, user: User, password: str) -> None:
+    user.password = hash_password(password)
+    user.session_version += 1
+    db.query(PasswordReset).filter_by(username=user.username, used=False).update(
+        {PasswordReset.used: True}, synchronize_session=False
+    )
+
+
 def seed_database() -> None:
     """Seed initial products and optional bootstrap admin account."""
     db = SessionLocal()
@@ -104,23 +128,37 @@ def seed_database() -> None:
 
         has_admin = db.query(User).filter(User.role == "admin").first() is not None
         admin_username = os.getenv("ADMIN_BOOTSTRAP_USERNAME", "admin").strip()
-        admin_password = os.getenv("ADMIN_BOOTSTRAP_PASSWORD", "").strip()
-        if not has_admin and admin_password:
+        admin_password = os.getenv("ADMIN_BOOTSTRAP_PASSWORD", "")
+        force_sync = os.getenv("ADMIN_FORCE_SYNC", "").lower() == "true"
+
+        if not admin_password or (has_admin and not force_sync):
+            return
+        if (
+            not admin_username or len(admin_password.strip()) < 12 or len(admin_password) > 128
+            or admin_password == "replace-with-strong-password"
+        ):
+            print("略過管理員設定，請確認帳號與 12 至 128 字元的自訂密碼。")
+            return
+        if has_admin:
             existing_user = db.query(User).filter(User.username == admin_username).first()
-            if existing_user:
-                existing_user.role = "admin"
-                existing_user.password = hash_password(admin_password)
-            else:
-                db.add(
-                    User(
-                        username=admin_username,
-                        password=hash_password(admin_password),
-                        name="KCG 指揮官",
-                        role="admin",
-                    )
-                )
-            db.commit()
-            print(f"🛡️ 已建立管理員帳號：{admin_username}")
+            if not existing_user or existing_user.role != "admin":
+                print("找不到同名管理員，已取消密碼同步。")
+                return
+            if verify_password(admin_password, existing_user.password)[0]:
+                return
+            _change_password(db, existing_user, admin_password)
+        else:
+            if db.query(User).filter_by(username=admin_username).first():
+                print("此帳號已被使用，請指定其他管理員帳號。")
+                return
+            db.add(User(
+                username=admin_username,
+                password=hash_password(admin_password),
+                name="KCG 指揮官",
+                role="admin",
+            ))
+        db.commit()
+        print("已設定管理員帳號。請關閉 ADMIN_FORCE_SYNC 並移除初始化密碼。")
     finally:
         db.close()
 
@@ -177,6 +215,7 @@ class UserRegister(BaseModel):
     name: Optional[str] = Field(default="", max_length=60)
     phone: Optional[str] = Field(default="", max_length=20)
     email: Optional[str] = Field(default="", max_length=120)
+    email_code: Optional[str] = Field(default="", max_length=12)
     store_711: Optional[str] = Field(default="", max_length=120)
 
     @field_validator("username")
@@ -185,9 +224,18 @@ class UserRegister(BaseModel):
         val = v.strip()
         if not re.fullmatch(r"[A-Za-z0-9_-]{3,32}", val):
             raise ValueError("帳號僅能包含英數字、底線 (_) 或減號 (-)，長度 3~32 碼")
-        if val.lower() in {"admin", "root", "system", "administrator"}:
+        reserved = os.getenv("ADMIN_BOOTSTRAP_USERNAME", "admin").strip().lower()
+        if val.lower() in {"admin", "root", "system", "administrator", reserved}:
             raise ValueError("此帳號代號為系統保留字，無法註冊")
         return val
+
+
+class SendRegisterCodeRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=120)
+
+
+class MemberVerification(BaseModel):
+    code: str = Field(min_length=6, max_length=6, pattern=r"^[0-9]{6}$")
 
 
 class UserLogin(BaseModel):
@@ -293,38 +341,178 @@ def _serialize_order(o: Order) -> dict:
     }
 
 
-def _send_reset_email(to_email: str, username: str, code: str) -> bool:
-    """Send verification code via free SMTP (Gmail/Brevo) if configured."""
-    smtp_host = os.getenv("SMTP_HOST", "").strip()
-    smtp_user = os.getenv("SMTP_USER", "").strip()
-    smtp_pass = os.getenv("SMTP_PASS", "").strip()
-    if not (smtp_host and smtp_user and smtp_pass):
-        return False
+def _production() -> bool:
+    return os.getenv("ENVIRONMENT", "").lower() == "production" or bool(os.getenv("RENDER"))
 
-    smtp_port = int(os.getenv("SMTP_PORT", "587"))
-    smtp_from = os.getenv("SMTP_FROM", smtp_user).strip()
 
-    msg = EmailMessage()
-    msg["Subject"] = "【KCG 君王卡牌研究室】密碼重設驗證碼"
-    msg["From"] = smtp_from
-    msg["To"] = to_email
-    msg.set_content(
-        f"您好 {username}：\n\n"
-        f"您的密碼重設驗證碼為：{code}\n"
-        f"此驗證碼將於 10 分鐘後失效，若非本人操作請忽略此信件。\n\n"
-        f"KCG 君王卡牌研究室"
+def _is_verification_required() -> bool:
+    return (
+        _production() or is_email_configured()
+        or os.getenv("REQUIRE_EMAIL_VERIFICATION", "").lower() == "true"
     )
 
-    with smtplib.SMTP(smtp_host, smtp_port, timeout=10) as server:
-        server.starttls()
-        server.login(smtp_user, smtp_pass)
-        server.send_message(msg)
-    return True
+
+def _dev_codes_enabled() -> bool:
+    return (
+        not _production()
+        and os.getenv("ENVIRONMENT", "").lower() == "development"
+        and os.getenv("DEV_RETURN_RESET_CODE", "").lower() == "true"
+    )
+
+
+def _email_address(value: str) -> str:
+    email = value.strip().lower()
+    if not re.fullmatch(r"[a-z0-9._%+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+", email):
+        raise HTTPException(status_code=400, detail="請輸入有效的電子信箱")
+    return email
+
+
+CODE_TTL = 600
+RESEND_INTERVAL = 60
+MAX_ATTEMPTS = 5
+
+
+def _codes(db, email, reset_username):
+    if reset_username:
+        return db.query(PasswordReset).filter_by(username=reset_username)
+    return db.query(EmailVerification).filter_by(email=email)
+
+
+def _send_code(db: Session, email: str, reset_username: str = "") -> dict:
+    configured = is_email_configured()
+    dev_code = _dev_codes_enabled() and not configured
+    if not dev_code and not configured:
+        raise HTTPException(status_code=503, detail="信箱服務尚未啟用，請聯絡管理員。")
+
+    # Serialise simultaneous requests for the same recipient on PostgreSQL.
+    if db.get_bind().dialect.name == "postgresql":
+        db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:key))"), {"key": email})
+    now = int(time.time())
+    codes = _codes(db, email, reset_username)
+    model = PasswordReset if reset_username else EmailVerification
+    if codes.filter(model.expires_at > now + CODE_TTL - RESEND_INTERVAL).first():
+        raise HTTPException(status_code=429, detail="請在上次寄送 60 秒後再試。")
+
+    code = f"{secrets.randbelow(900000) + 100000}"
+    purpose = "密碼重設" if reset_username else "電子信箱驗證"
+    record = PasswordReset(username=reset_username) if reset_username else EmailVerification(email=email)
+    record.expires_at = now + CODE_TTL
+    record.code_hash = hash_reset_code(f"{reset_username}:{email}:{code}")
+    codes.delete(synchronize_session=False)
+    db.add(record)
+    db.flush()
+
+    result = {"status": "success", "message": "驗證碼已寄出，請於 10 分鐘內輸入。"}
+    if dev_code:
+        result["dev_code"] = code
+    else:
+        try:
+            sent = send_email(
+                email, f"【KCG 君王卡牌研究室】{purpose}碼",
+                f"您的{purpose}碼為 {code}，10 分鐘內有效。\n"
+                "請勿將驗證碼提供給任何人。若非本人操作，請忽略這封信。",
+            )
+        except Exception as exc:
+            print(f"驗證信寄送失敗 ({type(exc).__name__})")
+            sent = False
+        if not sent:
+            db.rollback()
+            raise HTTPException(status_code=502, detail="暫時無法寄出驗證信，請稍後重試。")
+    db.commit()
+    return result
+
+
+def _consume_code(db: Session, email: str, code: str, reset_username: str = "") -> None:
+    """Claim the code in the same transaction as the protected change."""
+    model = PasswordReset if reset_username else EmailVerification
+    pending = _codes(db, email, reset_username).filter(
+        model.used.is_(False), model.expires_at > int(time.time()), model.attempts < MAX_ATTEMPTS
+    )
+    digest = hash_reset_code(f"{reset_username}:{email}:{code.strip()}")
+    if pending.filter(model.code_hash == digest).update({model.used: True}, synchronize_session=False) != 1:
+        pending.update({model.attempts: model.attempts + 1}, synchronize_session=False)
+        db.commit()
+        raise HTTPException(status_code=400, detail="驗證碼錯誤或已失效，請確認後再試或重新取得。")
+
+
+def _notify_new_order(
+    buyer_email: str,
+    order_number: str,
+    username: str,
+    shipping_name: str,
+    shipping_phone: str,
+    shipping_store: str,
+    payment_label: str,
+    total_amount: int,
+    items_summary: List[str],
+    note: str,
+) -> None:
+    items_text = "\n".join(f"  - {line}" for line in items_summary)
+    if buyer_email:
+        buyer_subject = f"【KCG 君王卡牌研究室】訂單成立通知 ({order_number})"
+        buyer_body = (
+            f"您好 {shipping_name}（@{username}）：\n\n"
+            f"感謝您的訂購！我們已收到您的訂單：\n"
+            f"訂單編號：{order_number}\n"
+            f"訂購品項：\n{items_text}\n"
+            f"訂單總金額：NT${total_amount}\n"
+            f"付款方式：{payment_label}\n"
+            f"取貨門市：{shipping_store}\n"
+            + (f"訂單備註：{note}\n" if note else "")
+            + "\n商品進入出貨排程後，您可至網站「我的訂單」查詢進度。\n\nKCG 君王卡牌研究室"
+        )
+        send_email_safe(buyer_email, buyer_subject, buyer_body)
+
+    seller_email = os.getenv("SELLER_NOTIFY_EMAIL", "").strip()
+    if seller_email:
+        seller_subject = f"【KCG 新訂單通知】{order_number} / NT${total_amount}"
+        seller_body = (
+            f"收到新訂單！請至後台確認出貨：\n\n"
+            f"訂單編號：{order_number}\n"
+            f"買家帳號：@{username}\n"
+            f"收件人：{shipping_name}（{shipping_phone}）\n"
+            f"7-11 門市：{shipping_store}\n"
+            f"付款方式：{payment_label}\n"
+            f"訂購品項：\n{items_text}\n"
+            f"總金額：NT${total_amount}\n"
+            + (f"備註：{note}\n" if note else "")
+        )
+        send_email_safe(seller_email, seller_subject, seller_body)
+
+    # Keep buyer contact details and free-form input out of shared channels.
+    notify_discord_safe(f"🛒 新訂單 {order_number}｜{payment_label}｜NT${total_amount}，請至後台確認。")
+
+
+def _notify_order_status(
+    buyer_email: str,
+    order_number: str,
+    shipping_name: str,
+    shipping_store: str,
+    new_status: str,
+    total_amount: int,
+) -> None:
+    if not buyer_email:
+        return
+    subject = f"【KCG 君王卡牌研究室】訂單狀態更新：{new_status} ({order_number})"
+    body = (
+        f"您好 {shipping_name}：\n\n"
+        f"您的訂單 {order_number}（總金額 NT${total_amount}）狀態已更新為：【{new_status}】\n"
+        f"取貨門市：{shipping_store}\n\n"
+        f"可隨時登入官網「我的訂單」查看最新詳情。\n\n"
+        f"KCG 君王卡牌研究室"
+    )
+    send_email_safe(buyer_email, subject, body)
 
 
 # ==========================================
 # Health & System Routes
 # ==========================================
+@app.head("/", include_in_schema=False)
+def monitor():
+    """UptimeRobot checks the API process without waking the database."""
+    return Response(status_code=200)
+
+
 @app.get("/")
 def root():
     return {"status": "online", "message": "KCG 伺服器已上線 (System Online) ! 🚀"}
@@ -334,6 +522,15 @@ def root():
 def health_check(db: Session = Depends(get_db)):
     db.execute(text("SELECT 1"))
     return {"status": "ok", "database": "connected"}
+
+
+@app.get("/api/config/public")
+def get_public_config():
+    return {
+        "status": "success",
+        "email_verification_enabled": _is_verification_required(),
+        "email_available": is_email_configured() or _dev_codes_enabled(),
+    }
 
 
 # ==========================================
@@ -416,23 +613,51 @@ def delete_product(
 # ==========================================
 # Users & Auth API
 # ==========================================
+def _ensure_unused_email(db: Session, email: str) -> None:
+    if db.query(User.id).filter(func.lower(func.trim(User.email)) == email).first():
+        raise HTTPException(status_code=400, detail="這個電子信箱已註冊，請直接登入或使用忘記密碼。")
+
+
+@app.post("/api/send-register-code")
+def send_register_code(payload: SendRegisterCodeRequest, db: Session = Depends(get_db)):
+    email = _email_address(payload.email)
+    _ensure_unused_email(db, email)
+    return _send_code(db, email)
+
+
 @app.post("/api/register")
 def register_user(user: UserRegister, db: Session = Depends(get_db)):
-    existing_user = db.query(User).filter(User.username == user.username).first()
-    if existing_user:
+    if db.query(User.id).filter(User.username == user.username).first():
         raise HTTPException(status_code=400, detail="這個代號已經被其他使用者使用了！")
+
+    clean_email = (user.email or "").strip()
+    if clean_email:
+        clean_email = _email_address(clean_email)
+        _ensure_unused_email(db, clean_email)
+
+    email_verified = False
+    if _is_verification_required() or user.email_code:
+        if not clean_email or not (user.email_code or "").strip():
+            raise HTTPException(status_code=400, detail="請先取得驗證碼並完成信箱驗證")
+        _consume_code(db, clean_email, user.email_code)
+        email_verified = True
 
     db_user = User(
         username=user.username,
         password=hash_password(user.password),
         name=(user.name or "").strip(),
         phone=(user.phone or "").strip(),
-        email=(user.email or "").strip(),
+        email=clean_email,
+        email_verified=email_verified,
         store_711=(user.store_711 or "").strip(),
         role="user",
     )
     db.add(db_user)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="帳號已被使用，請改用其他帳號。")
     return {"status": "success", "message": "註冊成功，歡迎加入 KCG！"}
 
 
@@ -452,7 +677,7 @@ def login_user(user: UserLogin, db: Session = Depends(get_db)):
         db_user.password = hash_password(user.password)
         db.commit()
 
-    token = create_access_token(username=db_user.username, role=db_user.role)
+    token = create_access_token(username=db_user.username, role=db_user.role, version=db_user.session_version)
     return {
         "status": "success",
         "message": "登入成功",
@@ -464,6 +689,7 @@ def login_user(user: UserLogin, db: Session = Depends(get_db)):
             "name": db_user.name,
             "phone": db_user.phone,
             "email": db_user.email,
+            "email_verified": db_user.email_verified,
             "store_711": db_user.store_711,
         },
     }
@@ -480,83 +706,49 @@ def get_me(current_user: User = Depends(get_current_user)):
             "name": current_user.name,
             "phone": current_user.phone,
             "email": current_user.email,
+            "email_verified": current_user.email_verified,
             "store_711": current_user.store_711,
         },
     }
 
 
+@app.post("/api/me/email-code")
+def send_member_code(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    if user.email_verified:
+        raise HTTPException(status_code=400, detail="信箱已驗證。")
+    return _send_code(db, _email_address(user.email or ""))
+
+
+@app.post("/api/me/verify-email")
+def verify_member_email(
+    payload: MemberVerification, db: Session = Depends(get_db), user: User = Depends(get_current_user)
+):
+    _consume_code(db, _email_address(user.email or ""), payload.code)
+    user.email_verified = True
+    db.commit()
+    return {"status": "success", "message": "信箱驗證完成，您將收到訂單通知。"}
+
+
 @app.post("/api/forgot-password")
 def forgot_password(payload: ForgotPasswordRequest, db: Session = Depends(get_db)):
     username = payload.username.strip()
-    email = payload.email.strip().lower()
+    email = _email_address(payload.email)
     db_user = db.query(User).filter(User.username == username).first()
 
     if not db_user or (db_user.email or "").strip().lower() != email:
         raise HTTPException(status_code=404, detail="找不到符合的帳號與電子信箱")
-
-    code = f"{secrets.randbelow(900000) + 100000}"
-    expires_at = int(time.time()) + 600
-
-    db.query(PasswordReset).filter(
-        PasswordReset.username == username,
-        PasswordReset.used.is_(False),
-    ).update({PasswordReset.used: True}, synchronize_session=False)
-
-    db.add(
-        PasswordReset(
-            username=username,
-            code_hash=hash_reset_code(code),
-            expires_at=expires_at,
-            used=False,
-        )
-    )
-    db.commit()
-
-    try:
-        sent = _send_reset_email(db_user.email, username, code)
-    except Exception as exc:
-        print(f"⚠️ SMTP 發信失敗：{exc}")
-        raise HTTPException(status_code=502, detail="郵件伺服器發信失敗，請稍後再試或聯繫管理員")
-
-    if not sent:
-        if os.getenv("DEV_RETURN_RESET_CODE", "").lower() == "true":
-            return {
-                "status": "success",
-                "message": "已產生驗證碼（開發模式）",
-                "dev_code": code,
-            }
-        raise HTTPException(
-            status_code=503,
-            detail="系統尚未設定免費寄信服務（SMTP），請透過「聯絡我們」聯繫管理員協助重設密碼。",
-        )
-
-    return {"status": "success", "message": "驗證碼已寄送至您的註冊信箱，10 分鐘內有效。"}
+    return _send_code(db, email, username)
 
 
 @app.post("/api/reset-password")
 def reset_password(payload: ResetPasswordRequest, db: Session = Depends(get_db)):
     username = payload.username.strip()
-    now = int(time.time())
-    reset_record = (
-        db.query(PasswordReset)
-        .filter(
-            PasswordReset.username == username,
-            PasswordReset.used.is_(False),
-            PasswordReset.expires_at >= now,
-        )
-        .order_by(PasswordReset.id.desc())
-        .first()
-    )
-
-    if not reset_record or reset_record.code_hash != hash_reset_code(payload.code.strip()):
-        raise HTTPException(status_code=400, detail="驗證碼錯誤或已失效，請重新申請")
-
     db_user = db.query(User).filter(User.username == username).first()
-    if not db_user:
-        raise HTTPException(status_code=404, detail="找不到該會員帳號")
-
-    db_user.password = hash_password(payload.new_password)
-    reset_record.used = True
+    if not db_user or not db_user.email:
+        raise HTTPException(status_code=400, detail="驗證碼錯誤或已失效，請重新申請")
+    _consume_code(db, _email_address(db_user.email), payload.code, username)
+    _change_password(db, db_user, payload.new_password)
+    db_user.email_verified = True
     db.commit()
     return {"status": "success", "message": "密碼已成功重設，請使用新密碼登入"}
 
@@ -574,6 +766,7 @@ def get_all_users(
             "name": u.name,
             "phone": u.phone,
             "email": u.email,
+            "email_verified": u.email_verified,
             "store_711": u.store_711,
             "role": u.role,
             "created_at": u.created_at.strftime("%Y-%m-%d %H:%M:%S") if u.created_at else "未知",
@@ -602,7 +795,7 @@ def update_user_profile(
     db_user.store_711 = user_update.store_711.strip()
 
     if user_update.password:
-        db_user.password = hash_password(user_update.password)
+        _change_password(db, db_user, user_update.password)
 
     db.commit()
     db.refresh(db_user)
@@ -625,6 +818,7 @@ def update_user_profile(
 @app.post("/api/orders")
 def create_order(
     order_data: OrderCreate,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -689,6 +883,12 @@ def create_order(
             oi.order_id = db_order.id
             db.add(oi)
 
+        items_summary = [
+            f"{oi.product_name} x{oi.quantity} (NT${oi.price * oi.quantity})"
+            for oi in order_items_to_create
+        ]
+        buyer_email = current_user.email if current_user.email_verified else ""
+        buyer_username = current_user.username
         db.commit()
     except HTTPException:
         db.rollback()
@@ -696,6 +896,20 @@ def create_order(
     except Exception:
         db.rollback()
         raise
+
+    background_tasks.add_task(
+        _notify_new_order,
+        buyer_email=buyer_email,
+        order_number=order_number,
+        username=buyer_username,
+        shipping_name=order_data.shipping_name.strip(),
+        shipping_phone=order_data.shipping_phone.strip(),
+        shipping_store=order_data.shipping_store.strip(),
+        payment_label=VALID_PAYMENT_METHODS.get(payment_method, payment_method),
+        total_amount=computed_total,
+        items_summary=items_summary,
+        note=(order_data.note or "").strip(),
+    )
 
     return {
         "status": "success",
@@ -733,10 +947,11 @@ def get_all_orders(
 def update_order_status(
     order_number: str,
     status_data: OrderStatusUpdate,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     _: User = Depends(require_admin),
 ):
-    db_order = db.query(Order).filter(Order.order_number == order_number).first()
+    db_order = db.query(Order).filter(Order.order_number == order_number).with_for_update().first()
     if not db_order:
         raise HTTPException(status_code=404, detail="找不到該筆訂單")
 
@@ -777,10 +992,26 @@ def update_order_status(
         db_order.status = new_status
         if status_data.payment_status:
             db_order.payment_status = status_data.payment_status.strip()
+        buyer_email = None
+        if old_status != new_status:
+            buyer_email = db.query(User.email).filter_by(username=db_order.username, email_verified=True).scalar()
+            shipping_name, shipping_store = db_order.shipping_name, db_order.shipping_store
+            total_amount = db_order.total_amount
         db.commit()
     except HTTPException:
         db.rollback()
         raise
+
+    if buyer_email:
+        background_tasks.add_task(
+            _notify_order_status,
+            buyer_email=buyer_email,
+            order_number=order_number,
+            shipping_name=shipping_name,
+            shipping_store=shipping_store,
+            new_status=new_status,
+            total_amount=total_amount,
+        )
 
     return {
         "status": "success",

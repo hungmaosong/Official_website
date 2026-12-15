@@ -57,6 +57,7 @@
       'userStore',
       'userPhone',
       'userEmail',
+      'emailVerified',
       'userRealName',
       'lastActiveAdminTab',
     ];
@@ -87,6 +88,54 @@
       window.clearAuthSession(false);
     }
     return response;
+  };
+
+  window.apiError = function (result, fallback) {
+    const detail = result?.detail;
+    if (Array.isArray(detail)) return detail.map((d) => d.msg).join('、');
+    return detail || fallback;
+  };
+
+  // Shared delivery feedback and retry timer. The server enforces its own limits.
+  window.requestEmailCode = async function (button, status, request) {
+    button.disabled = true;
+    button.textContent = '寄送中…';
+    status.dataset.error = 'false';
+    status.textContent = '';
+    try {
+      const response = await request();
+      const result = await response.json();
+      if (!response.ok) {
+        status.textContent = window.apiError(result, '無法寄出驗證碼，請稍後再試。');
+        status.dataset.error = 'true';
+        return false;
+      }
+      status.textContent = result.dev_code
+        ? '本機測試碼 ' + result.dev_code
+        : result.message + ' 若未收到，請查看垃圾郵件。';
+      const until = Date.now() + 60000;
+      const update = () => {
+        const seconds = Math.ceil((until - Date.now()) / 1000);
+        if (seconds > 0) {
+          button.textContent = seconds + ' 秒後重寄';
+          setTimeout(update, 1000);
+        } else {
+          button.disabled = false;
+          button.textContent = '重寄驗證碼';
+        }
+      };
+      update();
+      return true;
+    } catch {
+      status.textContent = '無法連線至寄信服務，請稍後再試。';
+      status.dataset.error = 'true';
+      return false;
+    } finally {
+      if (status.dataset.error === 'true') {
+        button.disabled = false;
+        button.textContent = '寄送驗證碼';
+      }
+    }
   };
 
   window.updateCartBadge = function () {

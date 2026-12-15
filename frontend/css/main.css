@@ -1019,6 +1019,32 @@ header nav a.active {
     /* 眼睛變亮 */
 }
 
+.input-group-tech .input-group .code-action {
+    color: #67e8f9;
+    font-size: 0.88rem;
+    padding: 8px 12px;
+    font-weight: 600;
+    border-left: 1px solid #475569 !important;
+}
+
+.code-status {
+    display: block;
+    margin-top: 6px;
+    color: #cbd5e1;
+    line-height: 1.55;
+    overflow-wrap: anywhere;
+}
+
+.code-status[data-error="true"] {
+    color: #fda4af;
+}
+
+@media (max-width: 480px) {
+    #login_block { padding: 20px 12px 44px; }
+    .login-body { padding: 20px 16px; }
+    .input-group-tech .input-group .code-action { padding: 8px; }
+}
+
 /* =========================================
    互動特效 (Focus Effect)
    ========================================= */
@@ -1452,31 +1478,31 @@ header nav a.active {
     }
 
     /* 2. 關鍵魔法：強制表格內的所有文字「絕對不准換行」 */
-    .tech-table th,
-    .tech-table td {
+    .tech-table-wrapper .tech-table th,
+    .tech-table-wrapper .tech-table td {
         white-space: nowrap !important;
         vertical-align: middle !important;
     }
 
     /* 3. 確保第一欄 (圖片+商品名稱) 有足夠的呼吸空間，不會被擠壓 */
-    .tech-table td:first-child {
+    .tech-table-wrapper .tech-table td:first-child {
         min-width: 250px !important;
     }
 
     /* 4. 確保數量和按鈕區塊有基本寬度 */
-    .tech-table td:nth-child(2),
-    .tech-table td:nth-child(3),
-    .tech-table td:nth-child(4) {
+    .tech-table-wrapper .tech-table td:nth-child(2),
+    .tech-table-wrapper .tech-table td:nth-child(3),
+    .tech-table-wrapper .tech-table td:nth-child(4) {
         min-width: 100px !important;
         text-align: center !important;
     }
 
-    .tech-table th {
+    .tech-table-wrapper .tech-table th {
         text-align: center !important;
     }
 
     /* 讓第一欄的表頭靠左對齊，對齊下方的商品圖 */
-    .tech-table th:first-child {
+    .tech-table-wrapper .tech-table th:first-child {
         text-align: left !important;
     }
 }

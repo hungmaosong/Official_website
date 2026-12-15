@@ -39,7 +39,8 @@
 
                         <div class="mb-3 input-group-tech">
                             <label for="reg-username">登入帳號 (Account)</label>
-                            <input type="text" class="form-control" id="reg-username" placeholder="請設定您的專屬帳號" required>
+                            <input type="text" class="form-control" id="reg-username" placeholder="3 至 32 碼英數字、底線或減號"
+                                autocomplete="username" pattern="[a-zA-Z0-9_\-]{3,32}" required>
                         </div>
 
                         <div class="mb-3 input-group-tech">
@@ -68,14 +69,27 @@
 
                         <div class="mb-3 input-group-tech">
                             <label for="reg-email">電子信箱 (Email)</label>
-                            <input type="email" class="form-control" id="reg-email" placeholder="agent@kcg.com"
-                                required>
+                            <input type="email" class="form-control" id="reg-email" placeholder="用於訂單通知與密碼重設"
+                                autocomplete="email" maxlength="120" required>
+                        </div>
+
+                        <div class="mb-3 input-group-tech">
+                            <div id="reg-verification" hidden>
+                                <label for="reg-code">信箱驗證碼</label>
+                                <div class="input-group">
+                                    <input id="reg-code" class="form-control" type="text" autocomplete="one-time-code"
+                                        inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="6 位數驗證碼" disabled>
+                                    <button type="button" class="btn code-action" id="reg-send-code">寄送驗證碼</button>
+                                </div>
+                            </div>
+                            <small id="reg-code-status" class="code-status" role="status">正在確認信箱服務…</small>
+                            <button type="button" class="btn btn-outline-info btn-sm mt-2" id="reg-retry" hidden>重新連線</button>
                         </div>
 
                         <div class="mb-4 input-group-tech">
                             <div class="d-flex justify-content-between align-items-center mb-1">
                                 <label for="reg-store" class="mb-0">預設 7-11 取貨門市</label>
-                                <a href="https://emap.pcsc.com.tw/" target="_blank" rel="noopener noreferrer"
+                                <a href="https://emap.unipcsc.com.tw/" target="_blank" rel="noopener noreferrer"
                                     style="font-size: 0.8rem; color: var(--accent); text-decoration: none;">查詢門市店號 ↗</a>
                             </div>
                             <input type="text" class="form-control" id="reg-store"
@@ -83,7 +97,7 @@
                         </div>
 
                         <div class="d-grid gap-3 mt-4">
-                            <button type="submit" class="btn btn-login">註冊並寫入資料 (REGISTER)</button>
+                            <button type="submit" class="btn btn-login" disabled>完成註冊</button>
                             <a href="login.html" class="btn btn-register text-center"
                                 style="text-decoration: none;">已有權限？返回登入</a>
                         </div>

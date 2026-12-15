@@ -75,7 +75,7 @@ def verify_password(plain_password: str, stored_password: str) -> Tuple[bool, bo
         return is_valid, False
 
     # Legacy plaintext fallback: upgrade hash on successful login
-    is_valid = hmac.compare_digest(plain_password, stored_password)
+    is_valid = hmac.compare_digest(plain_password.encode(), stored_password.encode())
     return is_valid, is_valid
 
 
@@ -84,13 +84,16 @@ def hash_reset_code(code: str) -> str:
     return hmac.new(_JWT_SECRET, code.encode("utf-8"), hashlib.sha256).hexdigest()
 
 
-def create_access_token(username: str, role: str, ttl_seconds: int = TOKEN_TTL_SECONDS) -> str:
+def create_access_token(
+    username: str, role: str, ttl_seconds: int = TOKEN_TTL_SECONDS, *, version: int = 0
+) -> str:
     """Create a signed HS256 JWT token."""
     now = int(time.time())
     header = {"alg": "HS256", "typ": "JWT"}
     payload = {
         "sub": username,
         "role": role,
+        "ver": version,
         "iat": now,
         "exp": now + ttl_seconds,
     }
@@ -141,6 +144,9 @@ def get_current_user(
     user = db.query(User).filter(User.username == username).first()
     if not user:
         raise HTTPException(status_code=401, detail="找不到該會員帳號")
+    # Require a new login for pre-versioned seller sessions after migration.
+    if user.session_version != payload.get("ver", 0) or (user.role == "admin" and "ver" not in payload):
+        raise HTTPException(status_code=401, detail="密碼已變更，請重新登入")
     return user
 
 

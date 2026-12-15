@@ -123,6 +123,40 @@
             }
         }
 
+        .admin-content .tech-card:hover { transform: none; }
+        @media (max-width: 1024px) {
+            #v-pills-inventory table, #admin-products-list { display: block; margin: 0; }
+            #v-pills-inventory thead { display: none; }
+            #admin-products-list tr {
+                display: grid;
+                grid-template-columns: 1fr 1fr;
+                align-items: center;
+                gap: 8px;
+                padding: 16px 0;
+                border-top: 1px solid #334155;
+            }
+            #admin-products-list td {
+                padding: 0;
+                border: none;
+                min-width: 0;
+                overflow-wrap: anywhere;
+            }
+            #admin-products-list td:nth-child(2) { grid-column: span 2; grid-row: 1; font-weight: 600; }
+            #admin-products-list td:nth-child(3), #admin-products-list td:nth-child(5) { text-align: right; }
+            #admin-products-list td:nth-child(5)::before { content: '庫存 '; }
+            #admin-products-list td:last-child { grid-column: span 2; display: flex; gap: 12px; }
+            #admin-products-list .btn-admin-action { margin: 4px 0 0; min-height: 40px; }
+            #admin-products-list .btn-outline-info { flex: 1; font-weight: 600; }
+        }
+        @media (max-width: 767px) {
+            .admin-sidebar { min-height: auto; padding: 12px; }
+            .admin-content { padding: 16px 12px; }
+            #v-pills-tab { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+            #v-pills-tab .nav-link { margin: 0; padding: 10px 4px; font-size: 0.9rem; }
+            #v-pills-inventory .tech-card { padding: 14px !important; }
+            .admin-content h2 { font-size: 1.3rem !important; }
+        }
+
         @media (max-width: 576px) {
             .col-5-card {
                 width: 100%;
@@ -134,20 +168,14 @@
 
 <body>
     <script src="../js/config.js"></script>
-    <script>
-        const hasAdminAuth =
-            Boolean(localStorage.getItem('authToken')) &&
-            localStorage.getItem('userRole') === 'admin';
-        if (!hasAdminAuth) {
-            alert("🚨 存取受限：請先使用管理員帳號登入後再進入後台！");
-            window.location.replace('login.html');
-        }
-    </script>
-
-    <div class="container-fluid">
+    <div id="admin-loading" class="text-center p-5" role="status">
+        <p id="admin-message">正在確認賣家權限…</p>
+        <button id="admin-retry" class="btn btn-outline-info" onclick="location.reload()" hidden>重新連線</button>
+    </div>
+    <div id="admin-panel" class="container-fluid" hidden>
         <div class="row">
-            <div class="col-md-2 admin-sidebar d-none d-md-block">
-                <div class="text-center mb-5 mt-3">
+            <div class="col-md-2 admin-sidebar">
+                <div class="text-center mb-5 mt-3 d-none d-md-block">
                     <h4
                         style="color: #fff; font-family: var(--font-title); font-weight: bold; text-shadow: 0 0 10px var(--accent);">
                         KCG<br><span style="color: var(--accent); font-size: 0.8rem;">COMMAND CENTER</span>
@@ -161,19 +189,19 @@
                     <button class="nav-link" id="v-pills-orders-tab" data-bs-toggle="pill"
                         data-bs-target="#v-pills-orders" type="button" role="tab">📦 訂單管理</button>
                     <button class="nav-link" id="v-pills-inventory-tab" data-bs-toggle="pill"
-                        data-bs-target="#v-pills-inventory" type="button" role="tab">🛠️ 商品庫存</button>
+                        data-bs-target="#v-pills-inventory" type="button" role="tab">🛠️ 商品庫存與補貨</button>
                 </div>
-                <div class="mt-5 text-center">
+                <div class="mt-2 mt-md-5 d-flex gap-2 flex-md-column">
                     <a href="../index.html" class="btn btn-outline-secondary btn-sm w-100">返回首頁</a>
+                    <button id="admin-logout" type="button" class="btn btn-outline-secondary btn-sm w-100">登出後台</button>
                 </div>
             </div>
 
             <div class="col-md-10 admin-content">
                 <div class="d-flex justify-content-between align-items-center mb-4 pb-3"
                     style="border-bottom: 1px solid rgba(255,255,255,0.1);">
-                    <h2 class="section-title mb-0" style="font-size: 1.8rem;">歡迎回來。 <span class="highlight">SYSTEM
-                            ONLINE</span></h2>
-                    <span style="color: #94a3b8;" id="current-time"></span>
+                    <h2 class="section-title mb-0" style="font-size: 1.8rem;">賣家後台</h2>
+                    <span class="d-none d-md-inline" style="color: #94a3b8;" id="current-time"></span>
                 </div>
 
                 <div class="tab-content" id="v-pills-tabContent">
@@ -259,13 +287,12 @@
                     </div>
 
                     <div class="tab-pane fade" id="v-pills-inventory" role="tabpanel">
-                        <div class="tech-card p-4 mb-4" style="border-color: rgba(6, 182, 212, 0.3);">
-                            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
-                                <h6 class="mb-0" style="color: var(--accent);">☁️ 0 成本圖床設定 (Cloudinary Unsigned Upload)</h6>
-                                <span id="cloudinary-status-badge" class="badge bg-secondary">尚未設定（目前使用 WebP 本地壓縮）</span>
-                            </div>
-                            <p class="mb-2" style="color: #94a3b8; font-size: 0.85rem;">
-                                建議到免費的 Cloudinary 建立 Unsigned Upload Preset，上傳時會自動壓縮為 WebP 並存為圖床網址，避免佔用 Neon 免費資料庫 0.5GB 空間。
+                        <details class="tech-card p-3 mb-3">
+                            <summary class="text-info">圖片儲存設定
+                                <span id="cloudinary-status-badge" class="badge bg-secondary">本機壓縮</span>
+                            </summary>
+                            <p class="mt-3 mb-2" style="color: #cbd5e1; font-size: 0.85rem;">
+                                可選填 Cloudinary 的 Cloud Name 和 Unsigned Upload Preset，將壓縮後的商品圖片存到圖床。
                             </p>
                             <div class="row g-2 align-items-center">
                                 <div class="col-md-4">
@@ -278,12 +305,11 @@
                                     <button type="button" class="btn btn-outline-info btn-sm" id="save-cloudinary-btn">💾 儲存圖床設定</button>
                                 </div>
                             </div>
-                        </div>
+                        </details>
 
                         <div class="tech-card p-4">
-                            <div class="d-flex justify-content-between align-items-center mb-4">
-                                <h4 class="mb-0" style="color: #fff; font-family: var(--font-title);">商品與庫存管理 <span
-                                        style="font-size: 0.9rem; color: var(--accent);">[ PRODUCTS_DB ]</span></h4>
+                            <div class="d-flex flex-wrap gap-2 justify-content-between align-items-center mb-3">
+                                <h4 class="mb-0 text-white fs-5">商品庫存</h4>
                                 <button class="btn btn-primary" onclick="openProductModal()"
                                     style="border-radius: 50px; padding: 8px 20px; font-weight: bold;">➕ 新增商品</button>
                             </div>
@@ -337,7 +363,7 @@
                         <div class="row">
                             <div class="col-md-6 mb-3 input-group-tech"><label>單價 (Price)</label><input type="number"
                                     class="form-control" id="prod-price" required min="0"></div>
-                            <div class="col-md-6 mb-3 input-group-tech"><label>庫存數量 (Stock)</label><input type="number"
+                            <div class="col-md-6 mb-3 input-group-tech"><label for="prod-stock">補貨後總庫存（件）</label><input type="number"
                                     class="form-control" id="prod-stock" required min="0"></div>
                         </div>
                         <div class="mb-3 input-group-tech">
@@ -406,12 +432,20 @@
     <script>
         const esc = window.escapeHTML;
         let adminProductsDB = [];
+        let leaving = false;
+
+        function sellerLogin() {
+            leaving = true;
+            window.clearAuthSession(false);
+            window.location.replace('login.html?next=admin');
+        }
 
         function handleUnauthorized(res) {
             if (res.status === 401 || res.status === 403) {
-                alert("⛔ 管理員登入憑證已過期或權限不足，請重新登入。");
-                window.clearAuthSession(false);
-                window.location.replace('login.html');
+                if (!leaving) {
+                    alert("登入憑證已過期或權限不足，請使用賣家帳號登入。");
+                    sellerLogin();
+                }
                 return true;
             }
             return false;
@@ -425,12 +459,32 @@
                 badge.textContent = `✅ 已啟用 Cloudinary (${cn})`;
                 badge.className = 'badge bg-success';
             } else {
-                badge.textContent = '尚未設定（目前使用 WebP 壓縮）';
+                badge.textContent = 'WebP 本機壓縮';
                 badge.className = 'badge bg-secondary';
             }
         }
 
-        document.addEventListener('DOMContentLoaded', function () {
+        document.addEventListener('DOMContentLoaded', async function () {
+            if (!localStorage.getItem('authToken')) return sellerLogin();
+            try {
+                const response = await window.authFetch('/api/me');
+                if (handleUnauthorized(response)) return;
+                if (!response.ok) throw new Error();
+                const { data } = await response.json();
+                if (data.role !== 'admin') {
+                    alert('這個帳號沒有賣家權限。請改用賣家帳號登入。');
+                    return sellerLogin();
+                }
+                localStorage.setItem('userRole', data.role);
+                localStorage.setItem('isLoggedIn', 'true');
+                document.getElementById('admin-loading').hidden = true;
+                document.getElementById('admin-panel').hidden = false;
+                document.getElementById('admin-logout').addEventListener('click', sellerLogin);
+            } catch {
+                document.getElementById('admin-message').textContent = '暫時無法連線到後台，請稍後再試。';
+                document.getElementById('admin-retry').hidden = false;
+                return;
+            }
             setInterval(() => {
                 document.getElementById('current-time').innerText = new Date().toLocaleString('zh-TW', { hour12: false });
             }, 1000);
@@ -461,7 +515,7 @@
                                 <td style="color: var(--accent); font-weight: bold;">${esc(user.username)} ${roleBadge}</td>
                                 <td class="text-white">${esc(user.name || '-')}</td>
                                 <td class="text-white">${esc(user.phone || '-')}</td>
-                                <td class="text-white">${esc(user.email || '-')}</td>
+                                <td class="text-white">${esc(user.email || '-')} <small>${user.email_verified ? "已驗證" : "未驗證"}</small></td>
                                 <td class="text-white"><small>${esc(user.store_711 || '-')}</small></td>
                                 <td style="color: #94a3b8;"><small>${esc(user.created_at || '-')}</small></td>
                             </tr>`;
@@ -616,7 +670,7 @@
             document.querySelectorAll('#v-pills-tab button').forEach(tab => {
                 tab.addEventListener('shown.bs.tab', (e) => { localStorage.setItem('lastActiveAdminTab', e.target.id); });
             });
-            const savedTab = localStorage.getItem('lastActiveAdminTab');
+            const savedTab = localStorage.getItem('lastActiveAdminTab') || 'v-pills-inventory-tab';
             if (savedTab) { const t = document.getElementById(savedTab); if (t) new bootstrap.Tab(t).show(); }
         });
 
@@ -656,7 +710,7 @@
                     <td class="text-white">NT$${Number(p.price)}</td>
                     <td style="font-weight: bold; font-family: var(--font-title); color: ${sCol};">${Number(p.stock)}</td>
                     <td>
-                        <button class="btn btn-outline-info btn-admin-action" onclick="openProductModal(${Number(p.id)})">✏️ 編輯</button>
+                        <button class="btn btn-outline-info btn-admin-action" onclick="openProductModal(${Number(p.id)})">編輯與補貨</button>
                         <button class="btn btn-outline-danger btn-admin-action" onclick="deleteProduct(${Number(p.id)})">🗑️ 刪除</button>
                     </td>
                 </tr>`;

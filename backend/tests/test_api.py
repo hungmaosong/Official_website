@@ -2,9 +2,11 @@
 import asyncio
 import json
 import os
+import re
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 from typing import Dict, Optional
 from urllib.parse import urlsplit
@@ -19,14 +21,23 @@ os.environ["ADMIN_BOOTSTRAP_USERNAME"] = "admin"
 os.environ["ADMIN_BOOTSTRAP_PASSWORD"] = "AdminPass123!"
 os.environ["DEV_RETURN_RESET_CODE"] = "true"
 os.environ["ENVIRONMENT"] = "development"
+for key in (
+    "RENDER", "ADMIN_FORCE_SYNC", "REQUIRE_EMAIL_VERIFICATION", "BREVO_API_KEY",
+    "MAIL_SENDER_EMAIL", "SELLER_NOTIFY_EMAIL", "DISCORD_WEBHOOK_URL", "SMTP_HOST",
+    "SMTP_USER", "SMTP_PASS",
+):
+    os.environ[key] = ""  # Ignore local .env and guarantee no real delivery in tests.
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
-from app import app, lifespan  # noqa: E402
+from app import app, ensure_schema_columns, lifespan, seed_database  # noqa: E402
 from config.database import SessionLocal, engine  # noqa: E402
+from models.email_verification import EmailVerification  # noqa: E402
 from models.user import User  # noqa: E402
+from sqlalchemy import create_engine  # noqa: E402
+from utils.security import hash_password  # noqa: E402
 
 
 class _Response:
@@ -133,9 +144,17 @@ class TestKCGBackend(unittest.TestCase):
         self.assertEqual(res.status_code, 200, res.text)
         return res.json()["token"]
 
+    def _create_buyer(self, username: str, verified: bool = False) -> dict:
+        with SessionLocal() as db:
+            db.add(User(username=username, password=hash_password("testpass"),
+                        email=f"{username}@example.com", email_verified=verified))
+            db.commit()
+        return {"Authorization": "Bearer " + self._login(username, "testpass")}
+
     def test_01_health_and_public_products(self):
         r1 = self.client.get("/")
         self.assertEqual(r1.status_code, 200)
+        self.assertEqual(self.client.request("HEAD", "/").status_code, 200)
         r2 = self.client.get("/api/health")
         self.assertEqual(r2.status_code, 200)
         r3 = self.client.get("/api/products")
@@ -299,6 +318,7 @@ class TestKCGBackend(unittest.TestCase):
         self.assertEqual(del_res.status_code, 200, del_res.text)
 
     def test_06_forgot_and_reset_password(self):
+        old = {"Authorization": "Bearer " + self._login("buyer01", "password123")}
         req = self.client.post(
             "/api/forgot-password",
             json={"username": "buyer01", "email": "buyer01@example.com"},
@@ -311,9 +331,183 @@ class TestKCGBackend(unittest.TestCase):
             json={"username": "buyer01", "code": code, "new_password": "NewPassword456"},
         )
         self.assertEqual(reset.status_code, 200, reset.text)
+        self.assertEqual(self.client.get("/api/me", headers=old).status_code, 401)
+        replay = self.client.post(
+            "/api/reset-password",
+            json={"username": "buyer01", "code": code, "new_password": "different"},
+        )
+        self.assertEqual(replay.status_code, 400)
 
         token = self._login("buyer01", "NewPassword456")
         self.assertTrue(len(token) > 20)
+
+    def test_07_seller_login_and_restock(self):
+        admin = {"Authorization": "Bearer " + self._login("admin", "AdminPass123!")}
+        self.assertEqual(self.client.get("/api/me", headers=admin).json()["data"]["role"], "admin")
+        product = self.client.get("/api/products").json()["data"][0]
+        product["stock"] += 6
+        path = f"/api/products/{product['id']}"
+        buyer = self._create_buyer("stock_buyer")
+        self.assertEqual(self.client.put(path, json=product, headers=buyer).status_code, 403)
+        self.assertEqual(self.client.put(path, json=product, headers=admin).status_code, 200)
+        self.assertEqual(self.client.get(path).json()["data"]["stock"], product["stock"])
+
+    @patch.dict(os.environ, {"ENVIRONMENT": "production"})
+    def test_08_production_never_returns_codes_or_bypasses_verification(self):
+        self._create_buyer("no_mail")
+        settings = self.client.get("/api/config/public").json()
+        self.assertTrue(settings["email_verification_enabled"])
+        self.assertFalse(settings["email_available"])
+        email = "new@example.com"
+        self.assertEqual(self.client.post("/api/register", json={
+            "username": "newbuyer", "password": "password", "email": email,
+        }).status_code, 400)
+        for url, body in [
+            ("/api/send-register-code", {"email": email}),
+            ("/api/forgot-password", {"username": "no_mail", "email": "no_mail@example.com"}),
+        ]:
+            result = self.client.post(url, json=body)
+            self.assertEqual(result.status_code, 503)
+            self.assertNotIn("dev_code", result.json())
+
+    @patch.dict(os.environ, {"BREVO_API_KEY": "test-key", "MAIL_SENDER_EMAIL": "shop@example.com",
+                             "ENVIRONMENT": "production"})
+    @patch("utils.mailer.urllib.request.urlopen")
+    def test_09_brevo_registration_delivery_retry_and_one_time_code(self, post):
+        address = {"email": "BuyerTest@Example.com"}
+        post.side_effect = TimeoutError()
+        self.assertEqual(self.client.post("/api/send-register-code", json=address).status_code, 502)
+        post.side_effect = None
+        post.return_value.__enter__.return_value.status = 201
+        sent = self.client.post("/api/send-register-code", json=address)
+        self.assertEqual(sent.status_code, 200, sent.text)
+        self.assertNotIn("dev_code", sent.json())
+        request = post.call_args.args[0]
+        self.assertEqual(request.full_url, "https://api.brevo.com/v3/smtp/email")
+        message = json.loads(request.data)
+        self.assertEqual(message["to"], [{"email": "buyertest@example.com"}])
+        code = re.search(r"[0-9]{6}", message["textContent"])[0]
+        self.assertEqual(self.client.post("/api/send-register-code", json=address).status_code, 429)
+        self.assertEqual(post.call_count, 2)
+        body = {**address, "username": "buyerTest", "password": "password"}
+        self.assertEqual(self.client.post("/api/register", json={**body, "email_code": "000000"}).status_code, 400)
+        registered = self.client.post("/api/register", json={**body, "email_code": code})
+        self.assertEqual(registered.status_code, 200, registered.text)
+        with SessionLocal() as db:
+            self.assertTrue(db.query(User).filter_by(username="buyerTest").one().email_verified)
+            self.assertTrue(db.query(EmailVerification).filter_by(email="buyertest@example.com").one().used)
+        self.assertEqual(self.client.post("/api/register", json={
+            **body, "username": "duplicate", "email_code": code,
+        }).status_code, 400)
+
+    @patch.dict(os.environ, {"REQUIRE_EMAIL_VERIFICATION": "true"})
+    def test_10_wrong_attempts_expiry_and_email_binding(self):
+        for label in ("expired", "locked"):
+            email = label + "@example.com"
+            code = self.client.post("/api/send-register-code", json={"email": email}).json()["dev_code"]
+            body = {"email": email, "username": label, "password": "goodpassword", "email_code": code}
+            self.assertEqual(self.client.post("/api/register", json={
+                **body, "email": "other@example.com"
+            }).status_code, 400)
+            if label == "expired":
+                with SessionLocal() as db:
+                    db.query(EmailVerification).filter_by(email=email).update({"expires_at": 1})
+                    db.commit()
+            else:
+                for _ in range(5):
+                    bad = self.client.post("/api/register", json={**body, "email_code": "000000"})
+                    self.assertEqual(bad.status_code, 400)
+            self.assertEqual(self.client.post("/api/register", json=body).status_code, 400)
+
+    def test_11_legacy_member_verifies_existing_email(self):
+        address = "prior@example.com"
+        self.client.post("/api/register", json={
+            "username": "prior", "password": "password", "email": address,
+        })
+        headers = {"Authorization": "Bearer " + self._login("prior", "password")}
+        self.assertFalse(self.client.get("/api/me", headers).json()["data"]["email_verified"])
+        self.assertEqual(self.client.post("/api/me/email-code").status_code, 401)
+        code = self.client.post("/api/me/email-code", headers=headers).json()["dev_code"]
+        self.assertEqual(self.client.post("/api/me/verify-email", json={"code": code}, headers=headers).status_code, 200)
+        self.assertTrue(self.client.get("/api/me", headers).json()["data"]["email_verified"])
+        self.assertEqual(self.client.post("/api/me/verify-email", json={"code": code}, headers=headers).status_code, 400)
+
+    @patch.dict(os.environ, {"SELLER_NOTIFY_EMAIL": "seller@example.com"})
+    @patch("app.notify_discord_safe")
+    @patch("app.send_email_safe")
+    def test_12_order_notifications_and_status_changes(self, mail, discord):
+        headers = self._create_buyer("verified", verified=True)
+        admin = {"Authorization": "Bearer " + self._login("admin", "AdminPass123!")}
+        item = self.client.get("/api/products").json()["data"][0]
+        order = {
+            "shipping_name": "測試", "shipping_phone": "0912345678",
+            "shipping_store": "測試門市", "note": "private note",
+            "items": [{"id": item["id"], "quantity": 999}],
+        }
+        self.assertEqual(self.client.post("/api/orders", json=order, headers=headers).status_code, 400)
+        mail.assert_not_called()
+        discord.assert_not_called()
+        order["items"][0]["quantity"] = 1
+        result = self.client.post("/api/orders", json=order, headers=headers)
+        self.assertEqual(result.status_code, 200)
+        number = result.json()["order_number"]
+        self.assertEqual([call.args[0] for call in mail.call_args_list], ["verified@example.com", "seller@example.com"])
+        self.assertIn(number, mail.call_args.args[1])
+        self.assertIn(item["name"], mail.call_args.args[2])
+        discord.assert_called_once()
+        self.assertNotIn("0912345678", discord.call_args.args[0])
+        self.assertNotIn("private note", discord.call_args.args[0])
+        for state in ["已出貨", "已出貨"]:
+            changed = self.client.put(f"/api/orders/{number}/status", json={"status": state}, headers=admin)
+            self.assertEqual(changed.status_code, 200)
+        self.assertEqual(mail.call_count, 3)
+        self.assertEqual(mail.call_args.args[0], "verified@example.com")
+        self.assertIn("已出貨", mail.call_args.args[1])
+
+    @patch.dict(os.environ, {"ADMIN_FORCE_SYNC": "true", "ADMIN_BOOTSTRAP_PASSWORD": "admin-new-passphrase"})
+    def test_13_recovery_only_resets_matching_admin_and_revokes_sessions(self):
+        buyer = self._create_buyer("not_seller")
+        admin = {"Authorization": "Bearer " + self._login("admin", "AdminPass123!")}
+        with patch.dict(os.environ, {"ADMIN_BOOTSTRAP_USERNAME": "not_seller"}):
+            seed_database()
+        self.assertEqual(self.client.get("/api/users", headers=admin).status_code, 200)
+        self.assertEqual(self.client.get("/api/users", headers=buyer).status_code, 403)
+        seed_database()
+        self.assertEqual(self.client.get("/api/users", headers=admin).status_code, 401)
+        self._login("admin", "admin-new-passphrase")
+        with patch.dict(os.environ, {"ADMIN_BOOTSTRAP_PASSWORD": "AdminPass123!"}):
+            seed_database()
+
+    def test_14_schema_upgrade_keeps_old_members_unverified_and_is_repeatable(self):
+        legacy = create_engine("sqlite://")
+        self.addCleanup(legacy.dispose)
+        with legacy.begin() as db:
+            db.exec_driver_sql("CREATE TABLE users (username TEXT, email TEXT)")
+            db.exec_driver_sql("INSERT INTO users VALUES ('old', 'old@example.com')")
+            db.exec_driver_sql("CREATE TABLE password_resets (id INTEGER)")
+        with patch("app.engine", legacy):
+            ensure_schema_columns()
+            ensure_schema_columns()
+        with legacy.begin() as db:
+            row = db.exec_driver_sql("SELECT username, email_verified, session_version FROM users").one()
+            self.assertEqual(tuple(row), ("old", 0, 0))
+            db.exec_driver_sql("SELECT attempts FROM password_resets")
+
+    @patch.dict(os.environ, {"BREVO_API_KEY": "fake", "MAIL_SENDER_EMAIL": "sender@example.com",
+                             "SELLER_NOTIFY_EMAIL": "seller@example.com"})
+    @patch("utils.mailer.urllib.request.urlopen", side_effect=TimeoutError())
+    def test_15_mail_failure_preserves_order_with_no_unverified_buyer_mail(self, post):
+        buyer = self._create_buyer("unverified")
+        item = self.client.get("/api/products").json()["data"][0]
+        response = self.client.post("/api/orders", json={
+            "shipping_name": "本機測試", "shipping_phone": "0900000000", "shipping_store": "測試門市",
+            "items": [{"id": item["id"], "quantity": 1}],
+        }, headers=buyer)
+        self.assertEqual(response.status_code, 200)
+        post.assert_called_once()
+        self.assertEqual(json.loads(post.call_args.args[0].data)["to"], [{"email": "seller@example.com"}])
+        orders = self.client.get("/api/my-orders", headers=buyer).json()["data"]
+        self.assertEqual(orders[0]["order_number"], response.json()["order_number"])
 
 
 if __name__ == "__main__":

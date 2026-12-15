@@ -11,5 +11,6 @@ class PasswordReset(Base):
     username = Column(String, index=True, nullable=False)
     code_hash = Column(String, nullable=False)
     expires_at = Column(Integer, nullable=False)
+    attempts = Column(Integer, nullable=False, default=0)
     used = Column(Boolean, default=False)
     created_at = Column(DateTime(timezone=True), server_default=func.now())

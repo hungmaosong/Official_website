@@ -616,6 +616,10 @@ document.addEventListener('DOMContentLoaded', async () => {
       localStorage.getItem('userPhone') || '';
     document.getElementById('checkout-email').value =
       localStorage.getItem('userEmail') || '';
+    document.getElementById('checkout-email-status').textContent =
+      localStorage.getItem('emailVerified') === 'true'
+        ? '訂單通知將寄到此信箱。'
+        : '若要收到訂單通知，請先點選上方會員名稱並驗證信箱。';
     document.getElementById('checkout-store').value =
       localStorage.getItem('userStore') || '';
 

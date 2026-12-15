@@ -22,7 +22,7 @@ function loadHeader() {
     const ordersHref = isInnerPage ? 'orders.html' : 'pages/orders.html';
     const adminLinkHTML =
       userRole === 'admin'
-        ? `<li><a href="${isInnerPage ? 'admin.html' : 'pages/admin.html'}" style="color: #f59e0b; font-weight: bold;">後台</a></li>`
+        ? `<li><a href="${isInnerPage ? 'admin.html' : 'pages/admin.html'}" style="color: #f59e0b; font-weight: bold;">賣家後台</a></li>`
         : '';
 
     authHTML = `
@@ -89,6 +89,20 @@ function loadHeader() {
                         <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
                     </div>
                     <div class="modal-body">
+                        <section class="mb-3 input-group-tech" aria-label="訂單通知信箱">
+                            <div class="small text-info">訂單通知信箱</div>
+                            <span id="profile-email" class="code-status"></span>
+                            <div id="profile-verification" hidden>
+                                <div class="input-group mt-2">
+                                    <input id="profile-code" class="form-control" type="text" aria-label="信箱驗證碼"
+                                        placeholder="6 位數驗證碼" inputmode="numeric" autocomplete="one-time-code"
+                                        maxlength="6" pattern="[0-9]{6}" required>
+                                    <button type="button" class="btn code-action" id="profile-send">寄送驗證碼</button>
+                                </div>
+                                <button type="button" class="btn btn-sm btn-outline-info mt-2" id="profile-verify">確認驗證</button>
+                            </div>
+                            <small id="profile-code-status" role="status" class="code-status"></small>
+                        </section>
                         <form id="profile-update-form">
                             <div class="mb-3 input-group-tech">
                                 <label>顯示名稱 (Name)</label>
@@ -118,7 +132,7 @@ function loadHeader() {
                             <div class="mb-4 input-group-tech">
                                 <div class="d-flex justify-content-between align-items-center mb-1">
                                     <label class="mb-0">預設 7-11 取貨門市</label>
-                                    <a href="https://emap.pcsc.com.tw/" target="_blank" rel="noopener noreferrer" style="font-size: 0.8rem; color: var(--accent); text-decoration: none;">查詢門市店號 ↗</a>
+                                    <a href="https://emap.unipcsc.com.tw/" target="_blank" rel="noopener noreferrer" style="font-size: 0.8rem; color: var(--accent); text-decoration: none;">查詢門市店號 ↗</a>
                                 </div>
                                 <input type="text" class="form-control" id="edit-store" placeholder="例：鑫信義門市 (123456)" required>
                             </div>
@@ -146,6 +160,51 @@ function loadHeader() {
     };
     bindPwdEye('toggleEditPassword', 'edit-password');
     bindPwdEye('toggleEditPasswordConfirm', 'edit-password-confirm');
+
+    const verification = document.getElementById('profile-verification');
+    const send = document.getElementById('profile-send');
+    const verify = document.getElementById('profile-verify');
+    const code = document.getElementById('profile-code');
+    const status = document.getElementById('profile-code-status');
+    function showEmail(email, verified) {
+      document.getElementById('profile-email').textContent = email
+        ? email + (verified ? ' · 已驗證' : ' · 尚未驗證')
+        : '尚無信箱，請聯絡管理員。';
+      verification.hidden = !email || verified;
+      localStorage.setItem('userEmail', email || '');
+      localStorage.setItem('emailVerified', String(verified));
+      const checkoutStatus = document.getElementById('checkout-email-status');
+      if (checkoutStatus && verified) checkoutStatus.textContent = '訂單通知將寄到此信箱。';
+    }
+    showEmail(localStorage.getItem('userEmail'), localStorage.getItem('emailVerified') === 'true');
+    send.addEventListener('click', async () => {
+      const ok = await window.requestEmailCode(send, status, () =>
+        window.authFetch('/api/me/email-code', { method: 'POST' }),
+      );
+      if (ok) {
+        code.value = '';
+        code.focus();
+      }
+    });
+    verify.addEventListener('click', async () => {
+      if (!code.reportValidity()) return;
+      verify.disabled = true;
+      try {
+        const response = await window.authFetch('/api/me/verify-email', {
+          method: 'POST', body: JSON.stringify({ code: code.value }),
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(window.apiError(result, '驗證失敗，請稍後再試。'));
+        showEmail(localStorage.getItem('userEmail'), true);
+        status.dataset.error = 'false';
+        status.textContent = result.message;
+      } catch (error) {
+        status.dataset.error = 'true';
+        status.textContent = error.message;
+      } finally {
+        verify.disabled = false;
+      }
+    });
 
     const profileBtn = document.getElementById('profile-btn');
     if (profileBtn) {
@@ -213,6 +272,12 @@ function loadHeader() {
             localStorage.setItem('userPhone', result.data.phone);
             localStorage.setItem('userStore', result.data.store_711);
 
+            if (newPassword) {
+              window.clearAuthSession(false);
+              alert('密碼已更新，請重新登入。');
+              window.location.href = isInnerPage ? 'login.html' : 'pages/login.html';
+              return;
+            }
             alert('✅ 個人資料已成功更新！');
             window.location.reload();
           } else {
