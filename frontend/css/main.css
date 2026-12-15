@@ -1039,6 +1039,26 @@ header nav a.active {
     color: #fda4af;
 }
 
+.store-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+}
+
+.store-grid .form-select {
+    color-scheme: dark;
+    background-color: var(--bg-dark);
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='12' viewBox='0 0 16 12'%3E%3Cpath fill='none' stroke='%2394a3b8' stroke-linecap='round' stroke-linejoin='round' stroke-width='2' d='m3 4 5 5 5-5'/%3E%3C/svg%3E");
+    color: #f1f5f9;
+    border-color: #475569;
+    min-height: 42px;
+    text-overflow: ellipsis;
+}
+
+.store-grid .form-select:disabled { color: #94a3b8; opacity: 0.7; }
+.store-grid .form-select:focus { border-color: var(--accent); }
+.store-grid .form-select:nth-child(n+3) { grid-column: 1 / -1; }
+
 @media (max-width: 480px) {
     #login_block { padding: 20px 12px 44px; }
     .login-body { padding: 20px 16px; }

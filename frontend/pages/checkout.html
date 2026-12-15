@@ -49,13 +49,12 @@
 
                             <div class="mb-4 input-group-tech">
                                 <div class="d-flex justify-content-between align-items-center mb-1">
-                                    <label class="mb-0">7-11 取貨門市</label>
+                                    <label for="checkout-store-city" class="mb-0">7-ELEVEN 取貨門市</label>
                                     <a href="https://emap.unipcsc.com.tw/" target="_blank" rel="noopener noreferrer"
-                                        style="font-size: 0.8rem; color: var(--accent); text-decoration: none;">查詢門市店號 ↗</a>
+                                        class="small text-info">門市地圖 ↗</a>
                                 </div>
-                                <input type="text" class="form-control" id="checkout-store"
-                                    placeholder="請輸入 7-11 店名或 6 碼店號" required>
-                                <small class="mt-2 d-block" style="color: rgba(255, 255, 255, 0.7); letter-spacing: 1px;">💡 已自動帶入您的個人檔案，若有需要可直接修改本次配送資訊。</small>
+                                <div id="checkout-store"></div>
+                                <small class="code-status">本次改選門市不會變更個人資料中的預設門市。</small>
                             </div>
 
                             <h4 class="mb-4 mt-5"
@@ -103,6 +102,7 @@
     </section>
 
     <script src="../js/config.js"></script>
+    <script src="../js/store-picker.js"></script>
     <script src="../js/layout.js"></script>
     <script src="../js/data.js"></script>
     <script src="../js/main.js"></script>

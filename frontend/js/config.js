@@ -11,8 +11,9 @@
     : 'https://kcg-api.onrender.com';
 
   window.KCG_CONFIG = {
-    API_BASE:
-      localStorage.getItem('kcgApiBaseOverride') || defaultApiBase,
+    API_BASE: isLocalHost && window.location.port === '8000'
+      ? window.location.origin
+      : localStorage.getItem('kcgApiBaseOverride') || defaultApiBase,
     // 若已申請免費 Cloudinary 圖床，可填在此處或於管理員後台設定
     CLOUDINARY_CLOUD_NAME: '',
     CLOUDINARY_UPLOAD_PRESET: '',
@@ -55,6 +56,7 @@
       'userRole',
       'name',
       'userStore',
+      'userStoreChoice',
       'userPhone',
       'userEmail',
       'emailVerified',

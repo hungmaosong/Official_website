@@ -88,12 +88,11 @@
 
                         <div class="mb-4 input-group-tech">
                             <div class="d-flex justify-content-between align-items-center mb-1">
-                                <label for="reg-store" class="mb-0">預設 7-11 取貨門市</label>
+                                <label for="reg-store-city" class="mb-0">預設 7-ELEVEN 取貨門市</label>
                                 <a href="https://emap.unipcsc.com.tw/" target="_blank" rel="noopener noreferrer"
-                                    style="font-size: 0.8rem; color: var(--accent); text-decoration: none;">查詢門市店號 ↗</a>
+                                    class="small text-info">門市地圖 ↗</a>
                             </div>
-                            <input type="text" class="form-control" id="reg-store"
-                                placeholder="請輸入 7-11 店名或 6 碼店號（例：鑫信義門市 123456）" required>
+                            <div id="reg-store"></div>
                         </div>
 
                         <div class="d-grid gap-3 mt-4">
@@ -109,6 +108,7 @@
     </section>
 
     <script src="../js/config.js"></script>
+    <script src="../js/store-picker.js"></script>
     <script src="../js/layout.js"></script>
     <script src="../js/auth.js"></script>
 </body>

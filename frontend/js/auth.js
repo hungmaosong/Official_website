@@ -53,6 +53,7 @@ document.addEventListener('DOMContentLoaded', () => {
   // ==========================================
   const registerForm = document.getElementById('register-form');
   if (registerForm) {
+    const picker = window.createStorePicker('reg-store');
     const email = document.getElementById('reg-email');
     const code = document.getElementById('reg-code');
     const send = document.getElementById('reg-send-code');
@@ -66,6 +67,12 @@ document.addEventListener('DOMContentLoaded', () => {
       try {
         const response = await fetch(window.KCG_CONFIG.API_BASE + '/api/config/public');
         const result = await response.json();
+        if (response.status === 404) {
+          status.textContent = '註冊服務正在更新，請稍後重新連線。舊會員仍可登入。';
+          status.dataset.error = 'true';
+          retry.hidden = false;
+          return;
+        }
         if (!response.ok || typeof result.email_verification_enabled !== 'boolean') throw new Error();
         const required = result.email_verification_enabled;
         if (required && !result.email_available) {
@@ -116,6 +123,8 @@ document.addEventListener('DOMContentLoaded', () => {
         return;
       }
 
+      const store = picker.value();
+      if (!store) return;
       const userData = {
         username: document.getElementById('reg-username').value.trim(),
         password: password,
@@ -123,7 +132,7 @@ document.addEventListener('DOMContentLoaded', () => {
         phone: document.getElementById('reg-phone').value.trim(),
         email: email.value.trim(),
         email_code: code.value.trim(),
-        store_711: document.getElementById('reg-store').value.trim(),
+        store_711: store,
       };
 
       const submitBtn = document.querySelector('#register-form button[type="submit"]');
@@ -148,6 +157,7 @@ document.addEventListener('DOMContentLoaded', () => {
             ? result.detail.map((d) => d.msg).join('\n')
             : result.detail;
           alert('⛔ 註冊失敗：' + (detail || '伺服器發生錯誤'));
+          if (response.status === 409 && detail?.includes('門市')) picker.refresh();
         }
       } catch (error) {
         console.error('API 錯誤:', error);
@@ -207,6 +217,7 @@ document.addEventListener('DOMContentLoaded', () => {
           localStorage.setItem('userRole', userData.role || 'user');
           localStorage.setItem('name', userData.name || '');
           localStorage.setItem('userStore', userData.store_711 || '');
+          localStorage.setItem('userStoreChoice', JSON.stringify(userData.store_711_choice || null));
           localStorage.setItem('userPhone', userData.phone || '');
           localStorage.setItem('userEmail', userData.email || '');
           localStorage.setItem('emailVerified', String(userData.email_verified === true));

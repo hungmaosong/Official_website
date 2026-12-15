@@ -620,8 +620,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       localStorage.getItem('emailVerified') === 'true'
         ? '訂單通知將寄到此信箱。'
         : '若要收到訂單通知，請先點選上方會員名稱並驗證信箱。';
-    document.getElementById('checkout-store').value =
-      localStorage.getItem('userStore') || '';
+    const picker = window.createStorePicker('checkout-store', true);
 
     const checkoutItemsContainer = document.getElementById('checkout-items');
     const checkoutTotalElement = document.getElementById('checkout-total');
@@ -653,6 +652,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       e.preventDefault();
       e.stopPropagation();
 
+      const store = picker.value();
+      if (!store) return false;
       const confirmOrder = confirm(
         `🛒 最終確認\n\n您即將送出這筆訂單，預估金額為：NT$${total}\n確定要結帳嗎？`,
       );
@@ -669,7 +670,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       const orderData = {
         shipping_name: document.getElementById('checkout-name').value.trim(),
         shipping_phone: document.getElementById('checkout-phone').value.trim(),
-        shipping_store: document.getElementById('checkout-store').value.trim(),
+        shipping_store: store,
         payment_method: paymentMethod,
         note: orderNote,
         items: orderItems,
@@ -707,7 +708,8 @@ document.addEventListener('DOMContentLoaded', async () => {
             window.location.replace('login.html?next=checkout');
             return false;
           }
-          alert('⛔ 結帳失敗：' + (result.detail || '伺服器發生錯誤'));
+          alert('⛔ 結帳失敗：' + window.apiError(result, '伺服器發生錯誤'));
+          if (response.status === 409) picker.refresh();
           submitBtn.disabled = false;
           submitBtn.innerText = originalText;
         }

@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 from pathlib import Path
 from typing import Dict, Optional
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 
 # Point DATABASE_URL to an isolated temp SQLite database before importing app
 _TMP_DIR = tempfile.TemporaryDirectory()
@@ -36,8 +36,18 @@ from app import app, ensure_schema_columns, lifespan, seed_database  # noqa: E40
 from config.database import SessionLocal, engine  # noqa: E402
 from models.email_verification import EmailVerification  # noqa: E402
 from models.user import User  # noqa: E402
+from fastapi import HTTPException  # noqa: E402
 from sqlalchemy import create_engine  # noqa: E402
 from utils.security import hash_password  # noqa: E402
+
+
+STORE = {"city": "台北市", "area": "信義區", "road": "吳興街", "id": "279235"}
+STORE_ROWS = [
+    "三興,279235,台北市信義區吳興街156巷2弄2號4號1樓,enable,門市",
+    "暫停,164490,台北市信義區吳興街1號,disable,門市",
+    "關閉,123456,台北市信義區吳興街2號,close,門市",
+    "非門市,123457,台北市信義區吳興街3號,enable,其他",
+]
 
 
 class _Response:
@@ -139,6 +149,11 @@ class TestKCGBackend(unittest.TestCase):
         except OSError:
             pass
 
+    def setUp(self):
+        directory = patch("utils.stores._read_map", return_value=STORE_ROWS)
+        self.map_query = directory.start()
+        self.addCleanup(directory.stop)
+
     def _login(self, username: str, password: str) -> str:
         res = self.client.post("/api/login", json={"username": username, "password": password})
         self.assertEqual(res.status_code, 200, res.text)
@@ -176,7 +191,7 @@ class TestKCGBackend(unittest.TestCase):
                 "name": "買家一號",
                 "phone": "0912345678",
                 "email": "buyer01@example.com",
-                "store_711": "鑫信義門市 123456",
+                "store_711": STORE,
             },
         )
         self.assertEqual(ok.status_code, 200, ok.text)
@@ -241,7 +256,7 @@ class TestKCGBackend(unittest.TestCase):
             self.client.put(
                 "/api/users/legacy_user",
                 headers=headers,
-                json={"name": "hack", "phone": "0900000000", "store_711": "hack"},
+                json={"name": "hack", "phone": "0900000000", "store_711": STORE},
             ).status_code,
             403,
         )
@@ -273,7 +288,7 @@ class TestKCGBackend(unittest.TestCase):
             json={
                 "shipping_name": "買家一號",
                 "shipping_phone": "0912345678",
-                "shipping_store": "鑫信義門市 123456",
+                "shipping_store": STORE,
                 "payment_method": "711_cash",
                 "items": [{"id": pid, "quantity": 5}],
             },
@@ -288,7 +303,7 @@ class TestKCGBackend(unittest.TestCase):
                 "total_amount": 1,
                 "shipping_name": "買家一號",
                 "shipping_phone": "0912345678",
-                "shipping_store": "鑫信義門市 123456",
+                "shipping_store": STORE,
                 "payment_method": "bank_transfer",
                 "note": "後五碼12345",
                 "items": [{"id": pid, "quantity": 2, "price": 1}],
@@ -441,7 +456,7 @@ class TestKCGBackend(unittest.TestCase):
         item = self.client.get("/api/products").json()["data"][0]
         order = {
             "shipping_name": "測試", "shipping_phone": "0912345678",
-            "shipping_store": "測試門市", "note": "private note",
+            "shipping_store": STORE, "note": "private note",
             "items": [{"id": item["id"], "quantity": 999}],
         }
         self.assertEqual(self.client.post("/api/orders", json=order, headers=headers).status_code, 400)
@@ -489,8 +504,8 @@ class TestKCGBackend(unittest.TestCase):
             ensure_schema_columns()
             ensure_schema_columns()
         with legacy.begin() as db:
-            row = db.exec_driver_sql("SELECT username, email_verified, session_version FROM users").one()
-            self.assertEqual(tuple(row), ("old", 0, 0))
+            row = db.exec_driver_sql("SELECT username, email_verified, session_version, store_711_choice FROM users").one()
+            self.assertEqual(tuple(row), ("old", 0, 0, None))
             db.exec_driver_sql("SELECT attempts FROM password_resets")
 
     @patch.dict(os.environ, {"BREVO_API_KEY": "fake", "MAIL_SENDER_EMAIL": "sender@example.com",
@@ -500,7 +515,7 @@ class TestKCGBackend(unittest.TestCase):
         buyer = self._create_buyer("unverified")
         item = self.client.get("/api/products").json()["data"][0]
         response = self.client.post("/api/orders", json={
-            "shipping_name": "本機測試", "shipping_phone": "0900000000", "shipping_store": "測試門市",
+            "shipping_name": "本機測試", "shipping_phone": "0900000000", "shipping_store": STORE,
             "items": [{"id": item["id"], "quantity": 1}],
         }, headers=buyer)
         self.assertEqual(response.status_code, 200)
@@ -508,6 +523,128 @@ class TestKCGBackend(unittest.TestCase):
         self.assertEqual(json.loads(post.call_args.args[0].data)["to"], [{"email": "seller@example.com"}])
         orders = self.client.get("/api/my-orders", headers=buyer).json()["data"]
         self.assertEqual(orders[0]["order_number"], response.json()["order_number"])
+
+    def test_16_store_directory_only_enabled_pickup_locations(self):
+        path = "/api/stores/711"
+        cities = self.client.get(path).json()["data"]
+        self.assertIn("台北市", [item["value"] for item in cities])
+        self.assertEqual(self.client.get(path + "?city=wrong").status_code, 400)
+        self.map_query.return_value = ["信義區", "大安區"]
+        areas = self.client.get(path + "?" + urlencode({"city": "台北市"})).json()["data"]
+        self.assertEqual([item["value"] for item in areas], ["信義區", "大安區"])
+        self.map_query.return_value = ["信義路五,信義路,五"]
+        roads = self.client.get(path + "?" + urlencode({"city": "台北市", "area": "信義區"}))
+        self.assertEqual(roads.json()["data"][0], {"value": "信義路五", "label": "信義路五段"})
+        self.map_query.return_value = STORE_ROWS
+        filters = {k: v for k, v in STORE.items() if k != "id"}
+        stores = self.client.get(path + "?" + urlencode(filters)).json()["data"]
+        self.assertEqual([item["value"] for item in stores], [STORE["id"]])
+        self.map_query.assert_called_with(**filters)
+
+    def test_17_stale_or_forged_store_cannot_be_used_for_account_or_order(self):
+        url = "/api/register"
+        body = {"username": "store_buyer", "password": "password", "store_711": STORE}
+        self.assertEqual(self.client.post(url, json={**body, "store_711": "自己填門市"}).status_code, 422)
+        for invalid in ["164490", "123456", "123457", "999999"]:
+            self.assertEqual(self.client.post(url, json={
+                **body, "store_711": {**STORE, "id": invalid},
+            }).status_code, 409)
+        self.assertEqual(self.client.post(url, json=body).status_code, 200)
+        headers = {"Authorization": "Bearer " + self._login("store_buyer", "password")}
+        profile = self.client.get("/api/me", headers).json()["data"]
+        self.assertEqual(profile["store_711_choice"], STORE)
+        self.assertIn("三興門市 (279235)", profile["store_711"])
+        item = self.client.get("/api/products").json()["data"][0]
+        order = {
+            "shipping_name": "測試", "shipping_phone": "0912345678", "shipping_store": STORE,
+            "items": [{"id": item["id"], "quantity": 1}],
+        }
+        self.map_query.return_value = [STORE_ROWS[0].replace("enable", "close")]
+        changed = self.client.put("/api/users/store_buyer", headers=headers, json={
+            "name": "測試", "phone": "0900000000", "store_711": STORE,
+        })
+        self.assertEqual(changed.status_code, 409)
+        self.assertEqual(self.client.post("/api/orders", json=order, headers=headers).status_code, 409)
+        self.assertEqual(self.client.get("/api/my-orders", headers).json()["data"], [])
+        self.assertEqual(self.client.get(f"/api/products/{item['id']}").json()["data"]["stock"], item["stock"])
+
+    def test_18_map_failure_blocks_checkout_without_using_cached_store(self):
+        buyer = self._create_buyer("outage_buyer")
+        item = self.client.get("/api/products").json()["data"][0]
+        self.map_query.side_effect = HTTPException(status_code=503, detail="服務暫停")
+        response = self.client.post("/api/orders", headers=buyer, json={
+            "shipping_name": "本機測試", "shipping_phone": "0900000000", "shipping_store": STORE,
+            "items": [{"id": item["id"], "quantity": 1}],
+        })
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(self.client.get("/api/my-orders", buyer).json()["data"], [])
+
+    def test_19_dashboard_permissions_and_low_stock(self):
+        path = "/api/admin/dashboard"
+        admin = {"Authorization": "Bearer " + self._login("admin", "AdminPass123!")}
+        buyer = self._create_buyer("dash_buyer")
+        payload = {"action": "set_threshold", "threshold": 0}
+        self.assertEqual(self.client.get(path).status_code, 401)
+        self.assertEqual(self.client.get(path, buyer).status_code, 403)
+        self.assertEqual(self.client.put(path, json=payload, headers=buyer).status_code, 403)
+        self.assertEqual(self.client.put(path, json={**payload, "threshold": -1}, headers=admin).status_code, 422)
+        self.assertEqual(self.client.put(path, json=payload, headers=admin).status_code, 200)
+        data = self.client.get(path, admin).json()["data"]
+        self.assertEqual(data["low_stock_threshold"], 0)
+        expected = sum(p["stock"] == 0 for p in self.client.get("/api/products").json()["data"])
+        self.assertEqual(data["low_stock"], expected)
+
+    def test_20_dashboard_reset_recount_and_restore_without_order_or_stock_changes(self):
+        path = "/api/admin/dashboard"
+        admin = {"Authorization": "Bearer " + self._login("admin", "AdminPass123!")}
+        buyer = self._create_buyer("ledger_buyer")
+        item = self.client.get("/api/products").json()["data"][0]
+        order = {
+            "shipping_name": "測試", "shipping_phone": "0912345678", "shipping_store": STORE,
+            "items": [{"id": item["id"], "quantity": 1}],
+        }
+        def stats():
+            return self.client.get(path, admin).json()["data"]
+
+        stale = stats()["last_order_id"]
+        old = self.client.post("/api/orders", headers=buyer, json=order).json()["order_number"]
+        before = stats()
+        reset = {"action": "reset_revenue", "last_order_id": stale}
+        self.assertEqual(self.client.put(path, json=reset, headers=admin).status_code, 409)
+        reset["last_order_id"] = before["last_order_id"]
+        self.assertEqual(self.client.put(path, json=reset, headers=admin).status_code, 200)
+        self.assertEqual(stats()["revenue"], 0)
+        self.assertIsNotNone(stats()["reset_at"])
+        self.assertEqual(self.client.get("/api/my-orders", buyer).json()["data"][0]["order_number"], old)
+        self.assertEqual(self.client.get(f"/api/products/{item['id']}").json()["data"]["stock"], item["stock"] - 1)
+        new = self.client.post("/api/orders", headers=buyer, json=order).json()["order_number"]
+        self.assertEqual(stats()["revenue"], item["price"])
+        for num, amount in [(old, item["price"]), (new, 0)]:
+            self.client.put(f"/api/orders/{num}/status", headers=admin, json={"status": "已取消"})
+            self.assertEqual(stats()["revenue"], amount)
+        self.client.put(path, headers=admin, json={"action": "restore_revenue"})
+        self.assertIsNone(stats()["reset_at"])
+        self.assertEqual(stats()["revenue"], before["revenue"] - item["price"])
+
+    @patch.dict(os.environ, {"REQUIRE_EMAIL_VERIFICATION": "true"})
+    def test_21_store_reselection_preserves_valid_registration_code(self):
+        email = "preview_buyer@example.com"
+        sent = self.client.post("/api/send-register-code", json={"email": email})
+        code = sent.json()["dev_code"]
+        body = {
+            "username": "preview_buyer", "password": "testpass", "email": email,
+            "store_711": STORE, "email_code": code,
+        }
+        self.map_query.return_value = [STORE_ROWS[0].replace("enable", "close")]
+        self.assertEqual(self.client.post("/api/register", json=body).status_code, 409)
+        self.map_query.return_value = STORE_ROWS
+        invalid = self.client.post("/api/register", json={**body, "email_code": "000000"})
+        self.assertEqual(invalid.status_code, 400)
+        self.assertEqual(self.client.post("/api/register", json=body).status_code, 200)
+        token = self._login("preview_buyer", "testpass")
+        user = self.client.get("/api/me", headers={"Authorization": "Bearer " + token}).json()["data"]
+        self.assertTrue(user["email_verified"])
+        self.assertEqual(user["store_711_choice"], STORE)
 
 
 if __name__ == "__main__":

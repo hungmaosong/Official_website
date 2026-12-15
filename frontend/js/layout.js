@@ -131,10 +131,10 @@ function loadHeader() {
 
                             <div class="mb-4 input-group-tech">
                                 <div class="d-flex justify-content-between align-items-center mb-1">
-                                    <label class="mb-0">預設 7-11 取貨門市</label>
-                                    <a href="https://emap.unipcsc.com.tw/" target="_blank" rel="noopener noreferrer" style="font-size: 0.8rem; color: var(--accent); text-decoration: none;">查詢門市店號 ↗</a>
+                                    <label for="edit-store-city" class="mb-0">預設 7-ELEVEN 取貨門市</label>
+                                    <a href="https://emap.unipcsc.com.tw/" target="_blank" rel="noopener noreferrer" class="small text-info">門市地圖 ↗</a>
                                 </div>
-                                <input type="text" class="form-control" id="edit-store" placeholder="例：鑫信義門市 (123456)" required>
+                                <div id="edit-store"></div>
                             </div>
                             <div class="d-grid">
                                 <button type="submit" class="btn btn-login">💾 儲存變更 (SAVE)</button>
@@ -207,6 +207,7 @@ function loadHeader() {
     });
 
     const profileBtn = document.getElementById('profile-btn');
+    let picker;
     if (profileBtn) {
       profileBtn.addEventListener('click', function (e) {
         e.preventDefault();
@@ -216,8 +217,7 @@ function loadHeader() {
           localStorage.getItem('userPhone') || '';
         document.getElementById('edit-password').value = '';
         document.getElementById('edit-password-confirm').value = '';
-        document.getElementById('edit-store').value =
-          localStorage.getItem('userStore') || '';
+        picker = window.createStorePicker('edit-store', true);
 
         const profileModal = new bootstrap.Modal(
           document.getElementById('profileModal'),
@@ -235,7 +235,8 @@ function loadHeader() {
         const newPhone = document.getElementById('edit-phone').value.trim();
         const newPassword = document.getElementById('edit-password').value;
         const confirmPassword = document.getElementById('edit-password-confirm').value;
-        const newStore = document.getElementById('edit-store').value.trim();
+        const newStore = picker.value();
+        if (!newStore) return;
 
         if ((newPassword || confirmPassword) && newPassword !== confirmPassword) {
           alert('⚠️ 系統提示：兩次輸入的新密碼不一致，請重新確認！');
@@ -271,6 +272,7 @@ function loadHeader() {
             localStorage.setItem('name', result.data.name);
             localStorage.setItem('userPhone', result.data.phone);
             localStorage.setItem('userStore', result.data.store_711);
+            localStorage.setItem('userStoreChoice', JSON.stringify(result.data.store_711_choice));
 
             if (newPassword) {
               window.clearAuthSession(false);
@@ -281,7 +283,8 @@ function loadHeader() {
             alert('✅ 個人資料已成功更新！');
             window.location.reload();
           } else {
-            alert('⛔ 更新失敗：' + (result.detail || '伺服器發生錯誤'));
+            alert('⛔ 更新失敗：' + window.apiError(result, '伺服器發生錯誤'));
+            if (response.status === 409) picker.refresh();
           }
         } catch (error) {
           console.error('API 錯誤:', error);

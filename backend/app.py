@@ -4,7 +4,7 @@ import os
 import re
 import secrets
 import time
-from typing import Dict, List, Optional
+from typing import Dict, List, Literal, Optional
 
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Response
 from fastapi.middleware.cors import CORSMiddleware
@@ -14,11 +14,13 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from config.database import Base, SessionLocal, engine, get_db
+from models.dashboard import DashboardSettings
 from models.email_verification import EmailVerification
 from models.order import Order, OrderItem
 from models.password_reset import PasswordReset
 from models.product import Product
 from models.user import User
+from utils.stores import StoreChoice, router as store_router, validate_store
 from utils.mailer import (
     is_email_configured,
     notify_discord_safe,
@@ -84,6 +86,7 @@ def ensure_schema_columns() -> None:
         "users": {
             "email_verified": "BOOLEAN NOT NULL DEFAULT FALSE",
             "session_version": "INTEGER NOT NULL DEFAULT 0",
+            "store_711_choice": "JSON",
         },
         "email_verifications": {
             "attempts": "INTEGER NOT NULL DEFAULT 0",
@@ -120,6 +123,10 @@ def seed_database() -> None:
     """Seed initial products and optional bootstrap admin account."""
     db = SessionLocal()
     try:
+        if db.get(DashboardSettings, 1) is None:
+            db.add(DashboardSettings(id=1))
+            db.commit()
+
         if db.query(Product).count() == 0:
             print("📦 偵測到空商品庫，正在寫入初始商品...")
             for item in INITIAL_DATA:
@@ -172,6 +179,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="KCG 總部 API 伺服器", version="2.0.0", lifespan=lifespan)
+app.include_router(store_router)
 
 raw_origins = os.getenv(
     "ALLOWED_ORIGINS",
@@ -216,7 +224,7 @@ class UserRegister(BaseModel):
     phone: Optional[str] = Field(default="", max_length=20)
     email: Optional[str] = Field(default="", max_length=120)
     email_code: Optional[str] = Field(default="", max_length=12)
-    store_711: Optional[str] = Field(default="", max_length=120)
+    store_711: Optional[StoreChoice] = None
 
     @field_validator("username")
     @classmethod
@@ -247,7 +255,7 @@ class UserUpdate(BaseModel):
     name: str = Field(min_length=1, max_length=60)
     phone: str = Field(min_length=8, max_length=20)
     password: Optional[str] = Field(default="", max_length=128)
-    store_711: str = Field(min_length=2, max_length=120)
+    store_711: StoreChoice
 
     @field_validator("password")
     @classmethod
@@ -279,7 +287,7 @@ class CartItem(BaseModel):
 class OrderCreate(BaseModel):
     shipping_name: str = Field(min_length=1, max_length=60)
     shipping_phone: str = Field(min_length=8, max_length=20)
-    shipping_store: str = Field(min_length=2, max_length=120)
+    shipping_store: StoreChoice
     payment_method: Optional[str] = Field(default="711_cash")
     note: Optional[str] = Field(default="", max_length=500)
     items: List[CartItem] = Field(min_length=1)
@@ -635,12 +643,12 @@ def register_user(user: UserRegister, db: Session = Depends(get_db)):
         clean_email = _email_address(clean_email)
         _ensure_unused_email(db, clean_email)
 
-    email_verified = False
-    if _is_verification_required() or user.email_code:
-        if not clean_email or not (user.email_code or "").strip():
-            raise HTTPException(status_code=400, detail="請先取得驗證碼並完成信箱驗證")
+    verify = _is_verification_required() or bool(user.email_code)
+    if verify and (not clean_email or not (user.email_code or "").strip()):
+        raise HTTPException(status_code=400, detail="請先取得驗證碼並完成信箱驗證")
+    store_label = validate_store(user.store_711) if user.store_711 else ""
+    if verify:
         _consume_code(db, clean_email, user.email_code)
-        email_verified = True
 
     db_user = User(
         username=user.username,
@@ -648,8 +656,9 @@ def register_user(user: UserRegister, db: Session = Depends(get_db)):
         name=(user.name or "").strip(),
         phone=(user.phone or "").strip(),
         email=clean_email,
-        email_verified=email_verified,
-        store_711=(user.store_711 or "").strip(),
+        email_verified=verify,
+        store_711=store_label,
+        store_711_choice=user.store_711.model_dump() if user.store_711 else None,
         role="user",
     )
     db.add(db_user)
@@ -691,6 +700,7 @@ def login_user(user: UserLogin, db: Session = Depends(get_db)):
             "email": db_user.email,
             "email_verified": db_user.email_verified,
             "store_711": db_user.store_711,
+            "store_711_choice": db_user.store_711_choice,
         },
     }
 
@@ -708,6 +718,7 @@ def get_me(current_user: User = Depends(get_current_user)):
             "email": current_user.email,
             "email_verified": current_user.email_verified,
             "store_711": current_user.store_711,
+            "store_711_choice": current_user.store_711_choice,
         },
     }
 
@@ -792,7 +803,8 @@ def update_user_profile(
 
     db_user.name = user_update.name.strip()
     db_user.phone = user_update.phone.strip()
-    db_user.store_711 = user_update.store_711.strip()
+    db_user.store_711 = validate_store(user_update.store_711)
+    db_user.store_711_choice = user_update.store_711.model_dump()
 
     if user_update.password:
         _change_password(db, db_user, user_update.password)
@@ -808,8 +820,72 @@ def update_user_profile(
             "name": db_user.name,
             "phone": db_user.phone,
             "store_711": db_user.store_711,
+            "store_711_choice": db_user.store_711_choice,
         },
     }
+
+
+# ==========================================
+# Seller dashboard
+# ==========================================
+class DashboardChange(BaseModel):
+    action: Literal["reset_revenue", "restore_revenue", "set_threshold"]
+    threshold: Optional[int] = Field(default=None, ge=0, le=99999)
+    last_order_id: Optional[int] = Field(default=None, ge=0)
+
+
+def _dashboard(db: Session) -> dict:
+    settings = db.get(DashboardSettings, 1)
+    # The displayed total and the last order used to confirm a reset must
+    # reflect the same set of orders, even if a new checkout is in progress.
+    total, last_order_id, pending, low_stock, users = db.query(
+        func.sum(Order.total_amount).filter(
+            Order.status != "已取消", Order.id > settings.revenue_after_id
+        ),
+        func.max(Order.id),
+        func.count(Order.id).filter(Order.status == "準備出貨"),
+        db.query(func.count(Product.id)).filter(
+            Product.stock <= settings.low_stock_threshold
+        ).scalar_subquery(),
+        db.query(func.count(User.id)).scalar_subquery(),
+    ).one()
+    return {"status": "success", "data": {
+        "revenue": total or 0,
+        "reset_at": settings.reset_at,
+        "last_order_id": last_order_id or 0,
+        "low_stock_threshold": settings.low_stock_threshold,
+        "low_stock": low_stock,
+        "users": users,
+        "pending": pending,
+    }}
+
+
+@app.get("/api/admin/dashboard")
+def read_dashboard(db: Session = Depends(get_db), _: User = Depends(require_admin)):
+    return _dashboard(db)
+
+
+@app.put("/api/admin/dashboard")
+def change_dashboard(
+    change: DashboardChange, db: Session = Depends(get_db), _: User = Depends(require_admin)
+):
+    settings = db.query(DashboardSettings).filter_by(id=1).with_for_update().one()
+    if change.action == "set_threshold":
+        if change.threshold is None:
+            raise HTTPException(status_code=400, detail="請輸入低庫存警報件數。")
+        settings.low_stock_threshold = change.threshold
+    elif change.action == "reset_revenue":
+        # Exclude every previously placed order, even if later cancelled or reopened.
+        latest = db.query(func.max(Order.id)).scalar() or 0
+        if change.last_order_id != latest:
+            raise HTTPException(status_code=409, detail="有新訂單，請重新整理並確認金額後再歸零。")
+        settings.revenue_after_id = latest
+        settings.reset_at = int(time.time())
+    else:
+        settings.revenue_after_id = 0
+        settings.reset_at = None
+    db.commit()
+    return _dashboard(db)
 
 
 # ==========================================
@@ -825,6 +901,8 @@ def create_order(
     payment_method = (order_data.payment_method or "711_cash").strip()
     if payment_method not in VALID_PAYMENT_METHODS:
         raise HTTPException(status_code=400, detail="不支援的付款方式")
+
+    shipping_store = validate_store(order_data.shipping_store)
 
     # Merge duplicate product IDs in cart before checking stock
     merged_qty: Dict[int, int] = {}
@@ -870,7 +948,7 @@ def create_order(
             total_amount=computed_total,
             shipping_name=order_data.shipping_name.strip(),
             shipping_phone=order_data.shipping_phone.strip(),
-            shipping_store=order_data.shipping_store.strip(),
+            shipping_store=shipping_store,
             payment_method=payment_method,
             payment_status=payment_status,
             note=(order_data.note or "").strip(),
@@ -904,7 +982,7 @@ def create_order(
         username=buyer_username,
         shipping_name=order_data.shipping_name.strip(),
         shipping_phone=order_data.shipping_phone.strip(),
-        shipping_store=order_data.shipping_store.strip(),
+        shipping_store=shipping_store,
         payment_label=VALID_PAYMENT_METHODS.get(payment_method, payment_method),
         total_amount=computed_total,
         items_summary=items_summary,
